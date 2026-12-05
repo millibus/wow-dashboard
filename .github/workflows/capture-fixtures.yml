@@ -45,7 +45,7 @@ jobs:
       # The unit suite asserts the SYNTHETIC roster by name and id, so it can
       # never pass against a live capture. This check is data-independent: it
       # runs the real pipeline against the captured file and schema-validates
-      # both output layers. A failure here is informative (the artifact still
+      # the snapshot. A failure here is informative (the artifact still
       # uploads for inspection), but the job goes red.
       - name: Verify the captured fixtures build a valid snapshot
         id: verify

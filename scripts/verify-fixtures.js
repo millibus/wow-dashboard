@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 // Data-independent verification of a fixture file: serve it as the Blizzard
-// API, run the real pipeline against it, and validate BOTH output layers
-// with the schema validators. Nothing here asserts specific characters or
-// values, so it works for the synthetic fixtures and for a fresh capture of
-// real responses alike.
+// API, run the real pipeline against it, and validate the V2 snapshot with the
+// schema validator. Nothing here asserts specific characters or values, so it
+// works for the synthetic fixtures and for a fresh capture of real responses
+// alike.
 //
 //   node scripts/verify-fixtures.js [path/to/fixtures.json]
 
@@ -14,7 +14,6 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 
 const { startFixtureApi, startFakeOauth, DEFAULT_FIXTURES } = require('./test/helpers/fixture-server');
-const { validateDir } = require('./validate-snapshot');
 const { validateV2Dir } = require('./validate-snapshot-v2');
 
 async function main() {
@@ -43,7 +42,7 @@ async function main() {
       console.error(`verify-fixtures: pipeline exited ${run.code}`);
       process.exit(1);
     }
-    const problems = [...validateDir(outDir), ...validateV2Dir(path.join(outDir, 'v2'))];
+    const problems = validateV2Dir(path.join(outDir, 'v2'));
     if (problems.length) {
       console.error(`verify-fixtures: ${problems.length} validation problem(s):`);
       for (const p of problems) console.error(`  - ${p}`);

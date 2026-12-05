@@ -110,11 +110,6 @@ test('equipment outage carries the component forward instead of publishing empty
 
     const char = readV2(outDir, `characters/deaths-edge/${DECILLIN}.json`);
     assert.ok(char.detail.equipment.length >= 3, 'previous equipment carried forward, never emptied');
-
-    // Legacy layer benefits too: Decillin keeps non-empty equipment.
-    const legacy = JSON.parse(fs.readFileSync(path.join(outDir, 'guild-deaths-edge.json'), 'utf8'));
-    const legacyDecillin = legacy.members.find(m => m.name === 'Decillin');
-    assert.ok(legacyDecillin.equipment.length >= 3, 'the Viral bug class is dead in legacy output too');
   } finally { fs.rmSync(outDir, { recursive: true, force: true }); }
 });
 

@@ -3,13 +3,10 @@
 // Runs hourly via .github/workflows/refresh-data.yml. Also runnable locally:
 //   BLIZZARD_CLIENT_ID=... BLIZZARD_CLIENT_SECRET=... node scripts/build-snapshot.js
 //
-// One Blizzard fetch pass feeds TWO output layers:
-//  - legacy files (docs/data/*.json) — the shapes the current frontend reads;
-//    they keep generating until the V2 frontend becomes the default.
-//  - V2 transactional snapshot (docs/data/v2/**) — stable character identity,
-//    manifest with per-component status/counts/hashes, component-level
-//    carry-forward from the previous published snapshot, staged + validated
-//    before publishing (see scripts/lib/snapshot-v2.js).
+// Produces the transactional V2 snapshot (docs/data/v2/**) — stable character
+// identity, manifest with per-component status/counts/hashes, component-level
+// carry-forward from the previous published snapshot, staged + validated
+// before publishing (see scripts/lib/snapshot-v2.js).
 //
 // Guild isolation: one guild's roster failure never aborts the other guild and
 // never discards good data — that guild is carried forward. Exit code is 1
@@ -38,9 +35,6 @@ const v2 = require('./lib/snapshot-v2');
 const { validateV2Dir } = require('./validate-snapshot-v2');
 const { loadConfig } = require('./lib/config');
 
-// Load env from api/.env if present (local dev convenience)
-try { require('dotenv').config({ path: path.join(__dirname, '..', 'api', '.env') }); } catch (_) {}
-
 const CONFIG = loadConfig();
 require('./lib/blizzard').setRegion(CONFIG.region);
 const GUILDS = Object.fromEntries(CONFIG.guilds.map(g => [g.slug, g]));
@@ -50,26 +44,6 @@ const OUT_DIR = process.env.SNAPSHOT_OUT_DIR || path.join(__dirname, '..', 'docs
 // SNAPSHOT_TRACKED_PATH is a test seam; production never sets it.
 const OWNER_CONFIG = process.env.SNAPSHOT_TRACKED_PATH
   || path.join(__dirname, '..', 'config', 'tracked-characters.json');
-
-// Legacy files: minified (kills the 28k-line hourly diffs) and skipped when
-// content is unchanged ignoring volatile timestamps — no churn, smaller repo.
-// generated-at.json is the exception: its changing ts IS the freshness signal.
-const { canonicalStringify, contentEquals } = require('./lib/canonical');
-function writeJson(filename, data) {
-  fs.mkdirSync(OUT_DIR, { recursive: true });
-  const filePath = path.join(OUT_DIR, filename);
-  if (filename !== 'generated-at.json') {
-    try {
-      if (contentEquals(JSON.parse(fs.readFileSync(filePath, 'utf8')), data)) {
-        console.log(`  ${filename} unchanged — not rewritten`);
-        return;
-      }
-    } catch (_) { /* no previous file or unparsable — write fresh */ }
-  }
-  fs.writeFileSync(filePath, canonicalStringify(data) + '\n');
-  const sizeKb = (fs.statSync(filePath).size / 1024).toFixed(1);
-  console.log(`  wrote ${filename} (${sizeKb} KB)`);
-}
 
 // Discover the current expansion's raid catalog, on its own cadence, carrying
 // forward the previous catalog on failure or catastrophic shrink. With neither
@@ -198,51 +172,6 @@ function titleCase(slug) {
   return String(slug).split('-').map(w => w ? w[0].toUpperCase() + w.slice(1) : w).join(' ');
 }
 
-// Legacy writer — derives the old file shapes from the MERGED view, so
-// carry-forward protects the legacy frontend too (no more silently-emptied
-// equipment overwriting good data).
-function writeLegacy(slug, merged, guildName, faction, catalogTiers) {
-  const realmName = merged.roster.realm || titleCase(GUILDS[slug].realm);
-  const legacyMembers = [];
-  const memberRealm = new Map();
-  for (const summary of merged.roster.members) {
-    const key = v2.identityKey(summary);
-    const char = merged.characters.get(key);
-    if (!char) continue; // details unavailable and nothing to carry: omit rather than fabricate
-    // V2 uses null for explicitly-unavailable pieces; the legacy shape
-    // predates that distinction and expects arrays/objects. Life-stat nulls
-    // pass through as-is: the legacy frontend hides them in its stat tiles
-    // (it filters on `> 0`) but coerces them to 0 in its readiness and
-    // leaderboard math — a known limitation of V1, which the V2 dashboard
-    // handles correctly and which goes away when V1 is retired.
-    const d = char.detail;
-    memberRealm.set(summary.id, d.realm || realmName);
-    legacyMembers.push({
-      ...d,
-      equipment: Array.isArray(d.equipment) ? d.equipment : [],
-      stats: d.stats || {},
-      lifeStats: d.lifeStats || {},
-      rank: summary.rank,
-    });
-  }
-  writeJson(`guild-${slug}.json`, {
-    guild: guildName,
-    realm: realmName,
-    faction,
-    members: legacyMembers,
-    lastUpdated: new Date().toISOString(),
-  });
-  writeJson(`raid-${slug}.json`, {
-    tiers: catalogTiers,
-    members: merged.raids.members.map(r => ({ name: r.name, realm: memberRealm.get(r.id) || realmName, tiers: r.tiers })),
-  });
-  const legacyCollections = {};
-  for (const [, col] of merged.collections) {
-    legacyCollections[col.identity.name] = { pets: col.pets, mounts: col.mounts };
-  }
-  writeJson(`collections-${slug}.json`, legacyCollections);
-}
-
 // Expose the failure class to the workflow's alert step (used as the
 // incident-issue fingerprint). No-op outside GitHub Actions.
 function recordFailureCode(code) {
@@ -313,7 +242,6 @@ async function main() {
       })(),
     },
   };
-  const legacyPlan = [];
   for (const slug of slugs) {
     const prevGuild = prev?.guilds?.[slug] || null;
     // A component's previous data within its cadence is reused, not refetched.
@@ -347,9 +275,6 @@ async function main() {
     }
 
     guildOutputs.guilds[slug] = merged;
-    if (merged.status !== 'unavailable') {
-      legacyPlan.push({ slug, merged, guildName: merged.roster.guild, faction: merged.roster.faction || GUILDS[slug].faction });
-    }
   }
   for (const w of warnings) console.log(`WARNING ${redact(w)}`);
 
@@ -372,12 +297,6 @@ async function main() {
   }
   v2.publishStaging(OUT_DIR, stagingDir);
   console.log(`\nV2 snapshot published: ${manifest.snapshotId} (${manifest.overallStatus}, ${Object.keys(manifest.files).length} files)`);
-
-  // Legacy layer, derived from the same merged view.
-  for (const { slug, merged, guildName, faction } of legacyPlan) {
-    writeLegacy(slug, merged, guildName, faction, catalog.tiers);
-  }
-  writeJson('generated-at.json', { ts: new Date().toISOString() });
 
   const fallbacks = getLifeStatFallbacks();
   if (fallbacks.length) {

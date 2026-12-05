@@ -1,6 +1,6 @@
 'use strict';
-// The V2 dashboard is the site root; V1 lives on at /v1/, and the old /v2/
-// address forwards to the root so existing links and bookmarks keep working.
+// The dashboard is the site root, and the old /v2/ and /preview/ addresses
+// forward to the root so existing links and bookmarks keep working.
 
 const { test, expect } = require('@playwright/test');
 
@@ -29,13 +29,4 @@ test('the retired design previews forward to the site root', async ({ page }) =>
   await page.goto('/preview/');
   await expect(page.getByRole('tablist', { name: 'Dashboard views' })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe('/');
-});
-
-test('the previous dashboard still works at /v1/ and links back to the new one', async ({ page }) => {
-  await page.goto('/v1/');
-  await expect(page.locator('#guild-stats')).toContainText('Members');
-  const back = page.getByRole('link', { name: /Open the new dashboard/ });
-  await back.click();
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('tablist', { name: 'Dashboard views' })).toBeVisible();
 });
