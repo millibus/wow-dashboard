@@ -2,18 +2,16 @@
 
 Dashboard for the Deaths Edge (Horde) and Riot Act (Alliance) guilds on Onyxia-US.
 
-- **Live site:** <https://wow.nwpremier.net/> (GitHub Pages; also at <https://millibus.github.io/wow-dashboard/>)
-- **Previous dashboard (V1):** `/v1/` — kept as a fallback; old `/v2/` links forward to the root
+- **Live site:** <https://wow.nwpremier.net/> (GitHub Pages; also at <https://millibus.github.io/wow-dashboard/>; old `/v2/` links forward to the root)
 
 ## How it works
 
 ```
 GitHub Actions, hourly (.github/workflows/refresh-data.yml)
   build   ─ contents:read ─► scripts/build-snapshot.js ──► Blizzard API (OAuth)
-                                │  one fetch pass, two output layers
-                                ├─► docs/data/v2/**      transactional V2 snapshot
-                                └─► docs/data/*.json     legacy files (until V2 is default)
-                                validate both → upload as artifact
+                                │
+                                └─► docs/data/v2/**      transactional V2 snapshot
+                                validate → upload as artifact
   commit  ─ contents:write ─► commits the validated artifact
   deploy  ─ pages:write   ──► deploys the exact artifact (once Pages source = GitHub Actions)
   alert   ─ issues:write  ──► one deduplicated incident issue on failure, auto-closed on recovery
@@ -37,20 +35,18 @@ Browser: docs/ (ES modules) reads docs/data/v2/ — no API calls at runtime.
 | `scripts/lib/blizzard.js` | Blizzard client: native fetch, timeouts, retries, rate-limit handling, token lock |
 | `scripts/lib/snapshot-v2.js` | Transactional V2 snapshot: component-level carry-forward, sanity guards, atomic publish |
 | `scripts/lib/config.js`, `config/` | Central config + owner/tracked-character mapping |
-| `scripts/validate-snapshot*.js` | Schema and sanity gates; a failed validation commits nothing |
+| `scripts/validate-snapshot-v2.js` | Schema and sanity gates; a failed validation commits nothing |
 | `scripts/test/` | `node:test` suite, runs the real pipeline against `scripts/fixtures/` |
-| `tests/e2e/` | Playwright + axe browser tests for the V2 dashboard |
-| `docs/index.html`, `docs/js/`, `docs/css/` | The dashboard (V2; no framework, no `innerHTML`) |
-| `docs/v1/` | Previous V1 dashboard, kept at `/v1/` as a fallback; reads the legacy files in `docs/data/` |
+| `tests/e2e/` | Playwright + axe browser tests for the dashboard |
+| `docs/index.html`, `docs/js/`, `docs/css/` | The dashboard (no framework, no `innerHTML`) |
 | `docs/v2/index.html` | Redirect: the old `/v2/` address forwards to the root, keeping the query string |
-| `api/` | Legacy VPS Express proxy, retired after the cutover soak |
 
 ## Configuration
 
 **`config/dashboard-config.json`** — region, guilds, `activeExpansionId`, `levelCap`, `minMemberLevel`, `raidMinLevel`, `archiveThresholdDays`, `readiness` thresholds, sanity `limits`, per-component fetch `cadencesHours`, raid `tierOverrides`, and `lifeStatDefs`.
 
 - **New expansion:** update `activeExpansionId` and `levelCap`. The `LEVEL_CAP_DRIFT` warning fires if the roster outgrows the cap. Raid tiers are discovered from the journal API; nothing else to edit.
-- **Adding a guild:** add it to `guilds`. (The legacy `docs/v1/app.js` and `api/server.js` still carry their own lists until retired.)
+- **Adding a guild:** add it to `guilds` in `config/dashboard-config.json` (the single source of truth).
 - **Life stats:** matched by statistic `id` when set, by display name otherwise. Every run logs `LIFE_STAT_ID_SUGGESTIONS` with the ids it observed — paste them into `lifeStatDefs` to make matching rename-proof. `LIFE_STAT_UNMATCHED` means a display name no longer exists on Blizzard's side; the stat publishes as unknown until the config is fixed.
 
 **`config/tracked-characters.json`** — which characters belong to which owner. Expensive fetches (raids, collections) run only for tracked characters. Entries match by `id` when set, by name otherwise; the V2 roster records resolved ids so this file can be backfilled.
@@ -75,13 +71,13 @@ gh workflow run refresh-data.yml -R millibus/wow-dashboard
 
 ```bash
 npm test                 # pipeline + unit tests against fixtures; no credentials, no installs
-npm run validate         # schema-check docs/data
+npm run validate         # schema-check docs/data/v2
 
-# Run the pipeline for real (writes docs/data)
+# Run the pipeline for real (writes docs/data/v2)
 BLIZZARD_CLIENT_ID=… BLIZZARD_CLIENT_SECRET=… npm run snapshot
 
 # Serve the site locally
-cd docs && python3 -m http.server 8000     # http://localhost:8000 (and /v1/)
+cd docs && python3 -m http.server 8000     # http://localhost:8000
 
 # Browser tests (installs Playwright + Chromium)
 npm ci && npx playwright install chromium && npm run test:e2e
@@ -93,7 +89,7 @@ The committed fixtures are hand-written. Once credentials work, run **Actions �
 
 ## When something breaks
 
-**The site says the data is old.** Both dashboards show a banner past 24 hours. Check the open issue labeled `pipeline-failure` — it names the failure code and links the run.
+**The site says the data is old.** The dashboard shows a banner past 24 hours. Check the open issue labeled `pipeline-failure` — it names the failure code and links the run.
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
@@ -108,10 +104,8 @@ The issue closes itself on the next successful run.
 
 **The hourly schedule stopped entirely.** GitHub disables scheduled workflows after 60 days without repository activity. `keepalive.yml` commits a marker if the branch is quiet for 30 days, which prevents this while it can run — but it is a same-repo keepalive and cannot recover schedules that are already disabled. If runs have stopped, re-enable the workflow under Actions.
 
-## Cutover plan
+## Hosting & DNS
 
-The custom domain moved to GitHub Pages on September 26, 2026. V2 is the site root, V1 is at `/v1/`, and `/v2/` forwards to the root while preserving query strings and hashes. Cloudflare DNS has a DNS-only CNAME from `wow.nwpremier.net` to `millibus.github.io`; `docs/CNAME` preserves the custom domain on subsequent deployments.
+The custom domain moved to GitHub Pages on September 26, 2026. The dashboard is served at the site root, and `/v2/` forwards to the root while preserving query strings and hashes. Cloudflare DNS has a DNS-only CNAME from `wow.nwpremier.net` to `millibus.github.io`; `docs/CNAME` preserves the custom domain on subsequent deployments.
 
 Pages currently publishes `main:/docs`. The hourly refresh and branch deployment are working; the workflow's separate artifact deployment remains inactive until the Pages source is changed to GitHub Actions.
-
-Keep the VPS available as rollback for at least a 7-day soak. Retiring `api/`, `/v1/`, and the legacy data files is a separate follow-up after the new deployment has remained stable.

@@ -378,10 +378,9 @@ function renderUnavailable() {
   clear(ui.view);
   ui.view.append(emptyBox(
     el('p', { class: 'empty-title', text: 'Dashboard data is unavailable right now.' }),
-    el('p', { class: 'empty-hint', text: 'The previous dashboard may still load the last published data.' }),
+    el('p', { class: 'empty-hint', text: 'Try again in a moment, or check back after the next hourly refresh.' }),
     el('div', { class: 'empty-actions' },
       el('button', { class: 'btn', type: 'button', text: 'Retry', onclick: () => location.reload() }),
-      el('a', { class: 'btn btn-quiet', href: 'v1/', text: 'Open the previous dashboard' }),
     ),
   ));
 }

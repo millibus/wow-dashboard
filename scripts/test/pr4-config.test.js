@@ -46,7 +46,7 @@ function runSnapshot(outDir, api, oauth, extraEnv = {}) {
 
 const readV2 = (outDir, rel) => JSON.parse(fs.readFileSync(path.join(outDir, 'v2', rel), 'utf8'));
 
-test('raid catalog is discovered from the journal API and drives both output layers', async () => {
+test('raid catalog is discovered from the journal API and drives the snapshot', async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr4-cat-'));
   const oauth = await startFakeOauth();
   const api = await startFixtureApi();
@@ -64,10 +64,6 @@ test('raid catalog is discovered from the journal API and drives both output lay
     const manifest = readV2(outDir, 'manifest.json');
     assert.equal(manifest.catalog.status, 'fresh');
     assert.equal(manifest.catalog.tiers, 1);
-
-    const legacy = JSON.parse(fs.readFileSync(path.join(outDir, 'raid-deaths-edge.json'), 'utf8'));
-    assert.equal(legacy.tiers[0].name, 'Liberation of Undermine');
-    assert.equal(legacy.tiers[0].bosses.length, 2, 'legacy tiers derive from the discovered catalog');
   } finally { oauth.server.close(); api.server.close(); fs.rmSync(outDir, { recursive: true, force: true }); }
 });
 

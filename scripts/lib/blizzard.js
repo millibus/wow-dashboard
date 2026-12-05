@@ -1,7 +1,7 @@
 'use strict';
 // Shared Blizzard API client — native fetch, no axios.
-// Used by scripts/build-snapshot.js (hourly GitHub Actions), scripts/capture-fixtures.js,
-// and api/server.js (legacy VPS proxy, until retired). Keep framework-free.
+// Used by scripts/build-snapshot.js (hourly GitHub Actions) and
+// scripts/capture-fixtures.js. Keep framework-free.
 //
 // Transport policy:
 // - 15s per-request timeout (AbortController) and a 60s overall deadline per call.
@@ -644,7 +644,7 @@ module.exports = {
   fetchRaidProgress,
   fetchRaidCatalog,
   batched,
-  RAID_TIERS, // legacy fallback catalog; api/server.js still exports it
+  RAID_TIERS, // fallback catalog if journal discovery fails with no prior snapshot
   AuthBadCredentialsError,
   HttpError,
 };

@@ -234,8 +234,7 @@ test.describe('degraded data', () => {
     await page.goto(ALL);
     await expect(page.locator('.empty-state')).toContainText('unavailable');
     await expect(page.locator('#stale-banner')).toBeVisible();
-    // Not a dead end: the previous (V1) dashboard may still load.
-    await expect(page.getByRole('link', { name: 'Open the previous dashboard' })).toHaveAttribute('href', /\/v1\/$/);
+    await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Refresh' })).toBeEnabled();
   });
 });
