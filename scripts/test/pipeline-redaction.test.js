@@ -1,10 +1,4 @@
 'use strict';
-// End-to-end proof that the snapshot pipeline's error paths cannot leak
-// credentials: runs the real scripts/build-snapshot.js as a child process
-// against local fake Blizzard endpoints, with sentinel credentials, and
-// asserts neither the raw sentinels nor any Base64 form reach stdout/stderr.
-//
-// Run with: node --test scripts/test/
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
@@ -31,12 +25,6 @@ function startServer(handler) {
   });
 }
 
-// Every run writes into a fresh, empty temp dir — never the repo's docs/data.
-// Without this the test (a) overwrote the committed snapshot with whatever
-// the fake endpoints produced, and (b) depended on it: once a real V2
-// snapshot existed, a total API outage correctly carried it forward and
-// exited 0, so the failure-path assertions broke. The refresh workflow runs
-// these tests in the same checkout it then builds from, so both mattered.
 function runSnapshot(env) {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wow-redaction-'));
   return new Promise((resolve) => {

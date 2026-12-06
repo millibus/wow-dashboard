@@ -1,8 +1,4 @@
 'use strict';
-// Accessibility scans. Playwright alone asserts nothing about a11y — the axe
-// engine does the work, so every view (and both dialogs, and the Forever
-// state) is scanned against WCAG 2.1 A/AA. A regression here fails CI like
-// any other bug.
 
 const { test, expect } = require('@playwright/test');
 const AxeBuilder = require('@axe-core/playwright').default;
@@ -11,8 +7,6 @@ const { stubRenders } = require('./helpers');
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 const BASE = '/?guild=deaths-edge&scope=all';
 
-// Renders are answered locally so the stage is scanned with its figures and
-// captions in place, not in its empty fallback.
 test.beforeEach(async ({ page }) => { await stubRenders(page); });
 
 async function scan(page) {
@@ -81,7 +75,7 @@ test('the stale banner state has no detectable WCAG A/AA violations', async ({ p
   await page.route('**/data/v2/manifest.json*', async route => {
     const res = await route.fetch();
     const manifest = JSON.parse(await res.text());
-    manifest.publishedAt = new Date(Date.now() - 9 * 86400e3).toISOString(); // alert level
+    manifest.publishedAt = new Date(Date.now() - 9 * 86400e3).toISOString();
     await route.fulfill({ response: res, body: JSON.stringify(manifest) });
   });
   await page.goto(BASE);

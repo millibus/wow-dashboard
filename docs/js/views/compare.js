@@ -1,12 +1,3 @@
-// Side-by-side comparison of two characters. Rows read from the roster
-// summaries first (always available) and the two character files once they
-// load; anything unknown stays "—", and the higher of two known values is
-// marked, never a fabricated one.
-//
-// Item level is only marked when BOTH characters are at the level cap: below
-// it the scales differ and "higher" would be a false statement. Gear facts
-// (sockets, enchants) are shown plain, with no mark.
-
 import { el, clear } from '../dom.js';
 import { fetchSnapshotFile, identityKey } from '../api.js';
 import { classColor } from '../config.js';
@@ -26,8 +17,6 @@ export function setupCompareDialog(dialog, onClosed) {
 export async function openCompare(dialog, members, state) {
   const keys = members.map(identityKey);
   const snap = state.manifest?.snapshotId || '';
-  // The same comparison under a newer snapshot (a refresh while it is open)
-  // is re-rendered in place once the new files arrive.
   const inPlace = dialog.open && dialog.dataset.keys === keys.join(',');
   if (!dialog.open) opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   dialog.dataset.keys = keys.join(',');
@@ -37,14 +26,10 @@ export async function openCompare(dialog, members, state) {
 
   const files = await Promise.all(members.map(m =>
     fetchSnapshotFile(state.manifest, `characters/${state.guild}/${identityKey(m)}.json`).catch(() => null)));
-  // closed, superseded, or answered for an older snapshot
   if (!dialog.open || dialog.dataset.keys !== keys.join(',') || dialog.dataset.snap !== snap) return;
   render(dialog, members, files, state, null);
 }
 
-// Each row: label, getter(member, file) → number|string|null, and how to mark
-// it: 'higher' marks the larger known value, 'cap' does so only when both
-// characters are at the level cap, null never marks.
 const ROWS = [
   ['Level', (m) => m.level, 'higher'],
   ['Item level', (m, f) => f?.detail?.averageIlvl ?? m.ilvl, 'cap'],

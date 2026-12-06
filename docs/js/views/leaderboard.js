@@ -1,13 +1,3 @@
-// Leaderboard: one ranked list, category-switched. Every category reads
-// straight from the roster summary, so no detail files are fetched.
-//
-// Two honesty rules shape it:
-//   * Item level is ranked ONLY among characters at the level cap. Lower-level
-//     gear is on older scales (a dormant level-70 can show 350 against a
-//     level-90's 200), so those characters are counted, not ranked.
-//   * A character with no value for a metric is never a row with a zero. They
-//     are counted under the table instead.
-
 import { el, clear } from '../dom.js';
 import { levelCap } from '../config.js';
 import { archThumb, classDot, describe, isAtCap, plural, listNames } from './parts.js';
@@ -133,7 +123,6 @@ export function renderLeaderboard(container, state, onOpen, actions) {
   let rank = 0;
   let lastValue = Symbol('none');
   rows.forEach((row, i) => {
-    // Ties share a rank.
     if (row.value !== lastValue) rank = i + 1;
     lastValue = row.value;
     const m = row.member;

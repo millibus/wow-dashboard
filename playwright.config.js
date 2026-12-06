@@ -1,7 +1,3 @@
-// Browser tests for the dashboard. They run against the real docs/
-// sources plus a snapshot built by the real pipeline from fixtures, served
-// exactly the way GitHub Pages serves it.
-
 const { defineConfig, devices } = require('@playwright/test');
 
 const PORT = Number(process.env.E2E_PORT || 4173);
@@ -24,8 +20,6 @@ module.exports = defineConfig({
     baseURL: `http://127.0.0.1:${PORT}`,
     trace: 'on-first-retry',
   },
-  // E2E_CHROMIUM lets a sandbox with a pre-installed browser skip the download
-  // (`npx playwright install chromium` is the normal path, and what CI uses).
   projects: [
     {
       name: 'desktop',

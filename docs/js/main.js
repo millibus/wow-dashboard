@@ -1,7 +1,3 @@
-// Boot + orchestration. State lives in state.js; the URL mirrors it via
-// router.js; views render from it. Data comes exclusively from the V2
-// snapshot (manifest first, everything else hash-busted through it).
-
 import { el, clear, icon } from './dom.js';
 import { fetchManifest, fetchSnapshotFile, checkForUpdates, identityKey } from './api.js';
 import { getState, setState, subscribe } from './state.js';
@@ -80,11 +76,7 @@ function factionOf(state, slug = state.guild) {
   return f === 'horde' || f === 'alliance' ? f : null;
 }
 
-// --- Data loading -----------------------------------------------------------
 
-// In-flight fetches keyed by "kind:slug:snapshot" so a state change during a
-// load cannot start the same request twice — and a request begun under an
-// older snapshot is never joined by (or allowed to answer for) a newer one.
 const inflight = new Map();
 function once(key, fn) {
   if (inflight.has(key)) return inflight.get(key);
@@ -94,19 +86,13 @@ function once(key, fn) {
 }
 
 function loadRoster(slug) {
-  // Clear BEFORE joining any in-flight request: switching A → B → back to A
-  // while A's first request is still running must not keep showing B's
-  // roster under A's name until A resolves.
   setState({ roster: null, loadError: null });
   const { manifest } = getState();
-  // A response (or failure) only counts while the guild AND the snapshot it
-  // was requested under are still current: a slow first load must never
-  // overwrite the roster a refresh has since swapped in.
   const current = () => getState().guild === slug && getState().manifest === manifest;
   return once(`roster:${slug}:${manifest?.snapshotId}`, async () => {
     try {
       const roster = await fetchSnapshotFile(manifest, `guilds/${slug}.json`);
-      if (!current()) return; // superseded by a guild switch or a newer snapshot
+      if (!current()) return;
       setState({ roster });
     } catch (err) {
       if (!current()) return;
@@ -115,8 +101,6 @@ function loadRoster(slug) {
   });
 }
 
-// Raids and collections are fetched only when their tab is first opened, and
-// only for the active guild — the roster view never pays for them.
 function loadRaids(slug) {
   const state = getState();
   if (state.raids && state.raids.slug === slug) return Promise.resolve();
@@ -149,7 +133,6 @@ function loadCollectionsIndex(slug) {
   });
 }
 
-// Kick off whatever the active tab needs; safe to call on every render.
 function ensureTabData(state) {
   if (state.game !== 'retail' || !state.guild || !state.manifest) return;
   if (state.tab === 'raids') loadRaids(state.guild);
@@ -159,12 +142,7 @@ function ensureTabData(state) {
   }
 }
 
-// --- Focus that survives a re-render ----------------------------------------
 
-// Views rebuild their DOM from state, which would drop keyboard focus on the
-// control that was just used. Every re-rendered control carries a stable
-// `data-fk`; after a render, focus goes back to the control with the same key
-// (or to the view itself if that control no longer exists).
 function focusToken() {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement) || active === document.body) return null;
@@ -174,14 +152,13 @@ function focusToken() {
 function restoreFocus(token) {
   if (!token) return;
   const active = document.activeElement;
-  if (active && active !== document.body && document.contains(active)) return; // focus survived or moved on purpose
+  if (active && active !== document.body && document.contains(active)) return;
   if (ui.dialog.open || ui.compareDialog.open) return;
   const target = token.fk ? document.querySelector(`[data-fk="${CSS.escape(token.fk)}"]`) : null;
   if (target instanceof HTMLElement && !target.closest('[hidden]')) target.focus({ preventScroll: true });
   else if (token.inView) ui.view.focus({ preventScroll: true });
 }
 
-// --- Header / nav rendering -------------------------------------------------
 
 function renderGameSwitch(state) {
   ui.root.dataset.game = state.game;
@@ -205,8 +182,6 @@ function renderSwitcher(state) {
   }
 }
 
-// The poster is one <span> per word so the stage can stack and scale it; the
-// heading's text content stays the plain guild name.
 function setPoster(text) {
   if (ui.title.dataset.text === text) return;
   ui.title.dataset.text = text;
@@ -217,8 +192,6 @@ function setPoster(text) {
   });
 }
 
-// Guild name, realm, and region all come from the data — nothing here is a
-// constant that would go stale on a transfer or a second region.
 function renderHeaderText(state) {
   if (state.game === 'forever') {
     delete ui.root.dataset.faction;
@@ -244,8 +217,6 @@ function renderHeaderText(state) {
   document.title = `${name || 'Guild'} — guild roster`;
 }
 
-// The browser chrome on a phone takes the banner's colour, so the page reads
-// as one piece from the status bar down.
 function syncThemeColor() {
   const meta = document.querySelector('meta[name="theme-color"]');
   const color = getComputedStyle(ui.root).getPropertyValue('--stage-0').trim();
@@ -289,12 +260,9 @@ function tabKeydown(e, index) {
   document.getElementById(`tab-${next.id}`)?.focus();
 }
 
-// --- Views ------------------------------------------------------------------
 
 const openSheet = member => setState({ detailKey: identityKey(member) });
 
-// A roster row click opens the sheet — or, in compare mode, toggles the row's
-// selection; the comparison opens itself at two.
 const openMember = member => {
   const state = getState();
   if (state.tab === 'roster' && state.compareMode) {
@@ -309,19 +277,15 @@ const openMember = member => {
 };
 
 const actions = {
-  // Roster
   setScope: scope => setState({ scope }),
   setFiltersOpen: filtersOpen => setState({ filtersOpen }),
   toggleOwner: owner => setState({ owners: toggled(getState().owners, owner) }),
   toggleClass: cls => setState({ classes: toggled(getState().classes, cls) }),
   toggleRace: race => setState({ races: toggled(getState().races, race) }),
   setMinLevel: minLevel => setState({ minLevel }),
-  // Leaderboard
   setCategory: category => setState({ category }),
-  // Raids
   setTier: tierId => setState({ tierId }),
   setDifficulty: difficulty => setState({ difficulty }),
-  // Collections
   setCollectionKey: collectionKey => setState({ collectionKey }),
   setCollectionKind: collectionKind => setState({ collectionKind, rarity: null }),
   setRarity: rarity => setState({ rarity }),
@@ -388,7 +352,6 @@ function renderUnavailable() {
 
 function renderView(state) {
   const retail = state.game === 'retail';
-  // The search/sort toolbar and the lead sentence belong to the roster only.
   const isRoster = retail && state.tab === 'roster';
   ui.toolbar.hidden = !isRoster;
   ui.stats.hidden = !isRoster;
@@ -413,7 +376,6 @@ function renderView(state) {
 
   if (state.bootError) { renderUnavailable(); return; }
 
-  // Every view is a projection of the roster, so its load state gates them all.
   if (state.loadError) {
     clear(ui.filters);
     clear(ui.view);
@@ -471,7 +433,6 @@ const stageUi = {
   rerenderStage: () => renderStage(stageUi, getState(), openSheet),
 };
 
-// --- Dialogs ----------------------------------------------------------------
 
 function syncDialog(state) {
   if (!state.detailKey || state.game !== 'retail') {
@@ -479,9 +440,7 @@ function syncDialog(state) {
     return;
   }
   const member = (state.roster?.members || []).find(m => identityKey(m) === state.detailKey);
-  if (!member) return; // roster still loading; re-checked on the roster update
-  // Same sheet AND same snapshot: nothing to do. A refresh that swapped in a
-  // newer snapshot re-renders the open sheet in place.
+  if (!member) return;
   const snap = state.manifest?.snapshotId || '';
   if (ui.dialog.dataset.key === state.detailKey && ui.dialog.open && ui.dialog.dataset.snap === snap) return;
   openDetail(ui.dialog, member, state, { onOpen: openSheet });
@@ -501,13 +460,7 @@ function syncCompareDialog(state) {
   openCompare(ui.compareDialog, members, state);
 }
 
-// --- Refresh (manual + automatic) ------------------------------------------
 
-// One code path for both: refetch the manifest (no-store) and, only when the
-// snapshot id changed, swap the new snapshot in place — filters, tab, and
-// scroll position survive, and nothing flashes back to a loading state. This
-// can only ever discover a snapshot the pipeline already published; nothing
-// in the browser can ask Blizzard for anything.
 let refreshing = null;
 let lastCheckAt = 0;
 let noticeTimer = null;
@@ -526,16 +479,11 @@ function setRefreshBusy(busy) {
 
 async function applySnapshot(manifest) {
   const slug = getState().guild;
-  // Fetch the new roster BEFORE adopting the new manifest, then switch both
-  // in one update: the old roster stays on screen until the new one is in
-  // hand, and a failed fetch leaves the old snapshot fully in place, so the
-  // next check still sees the new snapshot id as new and retries.
   const roster = slug ? await fetchSnapshotFile(manifest, `guilds/${slug}.json`) : null;
-  if (getState().guild !== slug) return; // switched guilds meanwhile; the next check catches up
+  if (getState().guild !== slug) return;
   setState({
     manifest,
     ...(slug ? { roster, loadError: null } : {}),
-    // Everything else cached from the old snapshot is refetched on demand.
     catalog: undefined, raids: null,
     collectionsIndex: null, collections: {},
   });
@@ -545,7 +493,6 @@ function refresh({ manual = false } = {}) {
   if (refreshing) return refreshing;
   const current = getState().manifest;
   if (!current) {
-    // Boot never got a manifest; a manual refresh is a full retry.
     if (manual) location.reload();
     return Promise.resolve();
   }
@@ -561,7 +508,6 @@ function refresh({ manual = false } = {}) {
         await applySnapshot(manifest);
         showNotice('Updated to the latest snapshot.');
       } else {
-        // A failed roster load is retried even when the snapshot is unchanged.
         if (getState().loadError) loadRoster(getState().guild);
         if (manual) showNotice('Up to date.');
       }
@@ -569,7 +515,6 @@ function refresh({ manual = false } = {}) {
       if (manual) showNotice('Could not reach the snapshot right now.');
     } finally {
       if (manual) setRefreshBusy(false);
-      // Re-render the age either way, so "Updated …" is true as of now.
       tickFreshness();
       refreshing = null;
     }
@@ -579,7 +524,6 @@ function refresh({ manual = false } = {}) {
 
 function renderBanners(state) {
   renderFreshness(ui.freshness, state.manifest);
-  // The stale banner is about Retail's data; Forever has none to be stale.
   if (state.game === 'retail') renderStaleBanner(ui.banner, state.manifest, state.guild);
   else { clear(ui.banner); ui.banner.hidden = true; }
 }
@@ -590,8 +534,6 @@ function tickFreshness() {
   renderBanners(state);
 }
 
-// Poll only while the tab is visible — a background tab costs nothing — and
-// catch up immediately when it comes back or the network returns.
 function startAutoRefresh() {
   setInterval(tickFreshness, AUTO_REFRESH.tickMs);
   setInterval(() => {
@@ -605,10 +547,7 @@ function startAutoRefresh() {
   window.addEventListener('online', () => refresh());
 }
 
-// --- Wiring -----------------------------------------------------------------
 
-// Everything keyed to a guild, dropped whenever the guild changes — by the
-// switcher or by Back/Forward — so no view can show another guild's rows.
 function guildScopedReset() {
   return {
     detailKey: null, owners: new Set(), classes: new Set(), races: new Set(), minLevel: 0, search: '',
@@ -627,7 +566,6 @@ function switchGuild(slug) {
 
 function switchGame(game) {
   if (game === getState().game) return;
-  // An open sheet belongs to Retail; it does not follow the reader to Forever.
   setState({ game, detailKey: null });
   window.scrollTo({ top: 0 });
 }
@@ -641,7 +579,6 @@ function applyUrl(urlState, { load = false } = {}) {
     ...(guildChanged ? guildScopedReset() : {}),
     game: urlState.game,
     guild,
-    // Retired and unknown tabs (old ?tab=readiness links) land on the roster.
     tab: TABS.some(t => t.id === urlState.tab) ? urlState.tab : 'roster',
     detailKey: urlState.detailKey,
     search: urlState.search,
@@ -671,8 +608,6 @@ async function boot() {
   setupDialog(ui.dialog, () => {
     if (getState().detailKey) setState({ detailKey: null });
   });
-  // Closing the comparison keeps compare mode on with nothing picked, so the
-  // reader can pick the next pair without re-entering the mode.
   setupCompareDialog(ui.compareDialog, () => {
     if (getState().compareKeys.length === 2) setState({ compareKeys: [] });
   });
@@ -690,8 +625,6 @@ async function boot() {
   ui.view.tabIndex = -1;
   onPopstate(urlState => applyUrl(urlState));
 
-  // The initial URL must be read and applied to state BEFORE any state
-  // change is mirrored back into the URL, or boot would wipe deep links.
   let urlReady = false;
 
   subscribe((state, changed) => {
@@ -705,8 +638,6 @@ async function boot() {
     }
     if (has('roster', 'guild', 'manifest', 'game')) { renderHeaderText(state); syncThemeColor(); }
     if (has('tab', 'game')) renderTabs(state);
-    // Re-render the view only when its inputs changed — a dialog open/close
-    // must not rebuild it (that would detach the row focus returns to).
     const viewKeys = [
       'manifest', 'game', 'guild', 'roster', 'tab', 'loadError', 'bootError',
       'search', 'sort', 'scope', 'owners', 'classes', 'races', 'minLevel', 'filtersOpen',
@@ -723,8 +654,6 @@ async function boot() {
     syncCompareDialog(state);
   });
 
-  // The game is readable from the URL alone, so Forever renders at once —
-  // it shows no data and must not wait for (or fail with) the manifest.
   const initialUrl = readUrl();
   setState({ game: initialUrl.game });
   renderGameSwitch(getState());
@@ -740,24 +669,16 @@ async function boot() {
   } catch (_) {
     renderStaleBanner(ui.banner, null, null);
     if (getState().game !== 'retail') ui.banner.hidden = true;
-    // The header button becomes a retry; the page reloads on its own too.
     ui.refresh.disabled = false;
     setTimeout(() => location.reload(), AUTO_REFRESH.pollMs);
-    // urlReady stays false: with no manifest the state is all defaults, and
-    // mirroring that into the address bar would wipe the reader's deep link.
     setState({ bootError: true });
     return;
   }
 
   setState({ manifest });
-  // Only meaningful once there is a manifest to compare against; the button
-  // ships disabled in the markup for exactly that reason.
   ui.refresh.disabled = false;
   lastCheckAt = Date.now();
   startAutoRefresh();
-  // The reader may have used the game switch while the manifest was loading;
-  // that choice wins over the URL captured at boot (and an open sheet, which
-  // belongs to Retail, does not follow them to Forever).
   const pickedGame = getState().game;
   const gameChanged = pickedGame !== initialUrl.game;
   applyUrl({

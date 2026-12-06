@@ -1,35 +1,19 @@
 #!/usr/bin/env node
 'use strict';
-// Validate a built snapshot directory before it is committed/deployed.
-// Dependency-free by design (runs in the hourly workflow with no extra install).
-//
-//   node scripts/validate-snapshot.js [dir]   (default: docs/data)
-//
-// Checks shape and basic sanity of every guild/raid/collections file plus
-// generated-at.json, requires the full guild/raid/collections file set for
-// every expected guild, and scans raw file text for credential-shaped strings.
-// Exits 1 with a list of problems; a failed validation means the workflow
-// commits nothing and last-known-good data stays live.
 
 const fs = require('fs');
 const path = require('path');
 
-// The frontend requests fixed per-guild files; a snapshot missing any of the
-// triplet would break the public site. The guild list comes from
-// config/dashboard-config.json (fallback keeps the validator usable
-// standalone if the config is unreadable).
 let EXPECTED_GUILDS = ['deaths-edge', 'riot-act'];
 try {
   EXPECTED_GUILDS = require('./lib/config').loadConfig().guilds.map(g => g.slug);
 } catch (err) {
-  // Loud fallback: a broken config must not silently shrink the guild list.
   console.error(`WARNING: dashboard config unreadable (${err.message}); validating against fallback guild list ${EXPECTED_GUILDS.join(', ')}`);
 }
 
 function isStr(v) { return typeof v === 'string' && v.length > 0; }
 function isNum(v) { return typeof v === 'number' && Number.isFinite(v); }
 
-// Strings that must never appear in published data, whatever the source.
 const FORBIDDEN = [/authorization/i, /bearer /i, /client_secret/i, /access_token/i];
 
 function validateMember(err, file, m, i) {

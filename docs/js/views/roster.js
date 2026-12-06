@@ -1,14 +1,3 @@
-// Roster view: the lead sentence, the filter drawer, and the list.
-//
-// Every guild member is listed by default — including the long-dormant ones
-// and the ones the armory returns nothing for. "Seen lately" is a filter the
-// reader chooses, never the default, because most of this guild is away.
-//
-// The login threshold compares lastLogin against the ROSTER's own data
-// timestamp (when its content last actually changed), not the viewer's clock
-// and not the manifest publish time: a carried-forward or unchanged roster
-// republished hourly must not gradually reshuffle its members.
-
 import { el, clear } from '../dom.js';
 import { identityKey } from '../api.js';
 import { classColor, levelCap, ownerLabel } from '../config.js';
@@ -26,8 +15,6 @@ function archiveCutoffMs(manifest) {
 }
 
 function rosterAsOf(roster, manifest) {
-  // updatedAt survives carry-forward and byte-reuse unchanged, so lastLogin
-  // values are exactly as of this moment.
   const t = Date.parse(roster?.updatedAt || manifest?.publishedAt || '');
   return Number.isFinite(t) ? t : Date.now();
 }
@@ -60,11 +47,6 @@ export function filterMembers(state) {
     .sort(comparator(state.sort, state.manifest));
 }
 
-// The default order is level, then item level among characters AT THE CAP.
-// Item level is never compared across levels: a dormant level-70 character's
-// 350 is on an older scale than a level-90 character's 200.
-// Below the cap even same-level item levels are not a ranking, so those ties
-// fall to who was seen last, then name. The cap comes from the manifest.
 export function levelOrder(manifest) {
   const cap = levelCap(manifest);
   const capped = m => cap !== null && (m.level || 0) >= cap;
@@ -87,12 +69,9 @@ function comparator(sort, manifest) {
   }
 }
 
-// --- Lead sentence -----------------------------------------------------------
 
 function strong(text) { return el('b', { text: String(text) }); }
 
-// One computed sentence instead of a row of stat tiles. It describes the
-// whole guild, not the filtered list.
 export function renderLead(container, state) {
   clear(container);
   const members = state.roster?.members || [];
@@ -118,7 +97,6 @@ export function renderLead(container, state) {
   container.append(p);
 }
 
-// --- Filters ---------------------------------------------------------------
 
 function pill(label, pressed, onToggle, { swatch = null, fk } = {}) {
   const children = [];
@@ -149,8 +127,6 @@ export function renderFilters(container, state, actions) {
   const days = archiveDays(state.manifest);
   const cutActive = m => isActiveByLogin(m, state.roster, state.manifest);
   const activeCount = members.filter(cutActive).length;
-  // [scope, label, label on a phone, count]. Only one of the two labels is
-  // ever displayed, so the button's accessible name is the text on screen.
   const scopes = [
     ['all', 'Everyone', 'Everyone', members.length],
     ['active', `Seen in ${days} days`, 'Seen lately', activeCount],
@@ -184,7 +160,6 @@ export function renderFilters(container, state, actions) {
   container.append(panel);
   if (!open) return;
 
-  // Level thresholds come from config: the raid floor and the cap.
   const cfg = state.manifest?.config || {};
   const levels = [...new Set([cfg.raidMinLevel, cfg.levelCap].filter(n => Number.isFinite(n) && n > 0))].sort((a, b) => a - b);
   if (levels.length) {
@@ -215,8 +190,6 @@ export function renderFilters(container, state, actions) {
     ))));
   }
 
-  // Players are only offered as a filter when the manifest names them. The
-  // raw owner ids are never shown.
   const owners = [...new Set(members.map(m => m.owner).filter(Boolean))]
     .map(id => [id, ownerLabel(state.manifest, id)])
     .filter(([, label]) => label)
@@ -235,7 +208,6 @@ export function renderFilters(container, state, actions) {
   }
 }
 
-// --- Rows ------------------------------------------------------------------
 
 function componentNote(member) {
   const c = member.components || {};
@@ -298,7 +270,6 @@ function columnHead() {
     el('span', {}, el('span', { class: 'long', text: 'Item level' }), el('span', { class: 'short', text: 'ilvl' })));
 }
 
-// The class make-up of the whole guild: one bar, then the counts in words.
 function classMakeup(members) {
   const counts = new Map();
   for (const m of members) if (m.className) counts.set(m.className, (counts.get(m.className) || 0) + 1);
@@ -335,10 +306,6 @@ function aside(state) {
   return box;
 }
 
-// `compare` (optional): { active, selected: Set<key> } — in compare mode the
-// rows become toggles and the selected ones are marked.
-// `empty` (optional): { hasFilters, onClearFilters, scope, total, onShowAll }
-// — an empty list always offers the one action that fills it.
 export function renderRoster(container, filtered, state, onOpen, compare = null, empty = null) {
   clear(container);
   const layout = el('div', { class: 'roster-layout' });

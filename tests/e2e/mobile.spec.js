@@ -1,5 +1,4 @@
 'use strict';
-// Mobile-viewport behavior (runs on the Pixel 5 project only).
 
 const { test, expect } = require('@playwright/test');
 const { stubRenders, overflowsSideways } = require('./helpers');
@@ -70,9 +69,6 @@ test('the refresh button stays reachable on phones, as a full-size icon target',
   expect(box.height).toBeGreaterThanOrEqual(44);
 });
 
-// The accessibility scans in a11y.spec.js run at desktop width only, and a
-// control can lose its name in the phone layout alone (the sort label is
-// hidden there). Scan the phone layouts too.
 for (const [name, url, ready] of [
   ['roster', BASE, '.roster-grid'],
   ['leaderboard', `${BASE}&tab=leaderboard`, '.lb-table'],

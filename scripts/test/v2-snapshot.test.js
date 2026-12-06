@@ -1,11 +1,4 @@
 'use strict';
-// Scenario tests for the transactional V2 snapshot layer: fresh builds,
-// component-level carry-forward, whole-guild carry-forward on roster failure,
-// sanity guards + override, roster removal, orphan-free publishes, and
-// distrust of a corrupt previous snapshot. Each scenario runs the REAL
-// build-snapshot.js as a child process against the fixture API.
-//
-// Run with: node --test scripts/test/
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -62,15 +55,11 @@ test('fresh run publishes a valid V2 snapshot with stable-identity files', async
     assert.equal(manifest.overallStatus, 'ok');
     assert.equal(manifest.guilds['deaths-edge'].status, 'fresh');
 
-    // The manifest carries the config projection the V2 frontend renders from
-    // — the UI must never hardcode these.
     assert.ok(manifest.config, 'manifest.config projection present');
     assert.equal(typeof manifest.config.levelCap, 'number');
     assert.equal(typeof manifest.config.archiveThresholdDays, 'number');
     assert.deepEqual(manifest.config.guilds.map(g => g.slug).sort(), ['deaths-edge', 'riot-act']);
     assert.ok(Array.isArray(manifest.config.owners));
-    // Readiness thresholds are config, never frontend constants — the scoring
-    // view reads them from here.
     for (const key of ['minLevel', 'ilvlFloor', 'ilvlTarget', 'readyScore', 'watchScore']) {
       assert.equal(typeof manifest.config.readiness[key], 'number', `readiness.${key} projected`);
     }
@@ -111,7 +100,6 @@ test('equipment outage carries the component forward instead of publishing empty
     const char = readV2(outDir, `characters/deaths-edge/${DECILLIN}.json`);
     assert.ok(char.detail.equipment.length >= 3, 'previous equipment carried forward, never emptied');
 
-    // Legacy layer benefits too: Decillin keeps non-empty equipment.
     const legacy = JSON.parse(fs.readFileSync(path.join(outDir, 'guild-deaths-edge.json'), 'utf8'));
     const legacyDecillin = legacy.members.find(m => m.name === 'Decillin');
     assert.ok(legacyDecillin.equipment.length >= 3, 'the Viral bug class is dead in legacy output too');
@@ -154,7 +142,6 @@ test('shrunken roster trips the sanity guard; the override accepts it but never 
   try {
     await freshRun(outDir);
 
-    // Without override: guard trips, previous roster carried forward.
     let oauth = await startFakeOauth();
     let api = await startFixtureApi({ mutate: shrink });
     try { await runSnapshot(outDir, api, oauth); }
@@ -165,7 +152,6 @@ test('shrunken roster trips the sanity guard; the override accepts it but never 
       `expected a sanity-guard error, got: ${manifest.guilds['deaths-edge'].errors}`);
     assert.equal(readV2(outDir, 'guilds/deaths-edge.json').members.length, 4);
 
-    // With override: the 1-member roster is accepted and validated.
     oauth = await startFakeOauth();
     api = await startFixtureApi({ mutate: shrink });
     try { await runSnapshot(outDir, api, oauth, { SNAPSHOT_SANITY_OVERRIDE: '1' }); }
@@ -207,7 +193,7 @@ test('an unavailable piece with no previous data publishes null, never fabricate
     overrides: { '/profile/wow/character/onyxia/decillin/equipment': { status: 500 } },
   });
   try {
-    const r = await runSnapshot(outDir, api, oauth); // first run: no previous snapshot exists
+    const r = await runSnapshot(outDir, api, oauth);
     assert.equal(r.code, 0, `degraded first run still publishes: ${r.stderr}`);
     assert.deepEqual(validateV2Dir(path.join(outDir, 'v2')), []);
 
@@ -229,7 +215,6 @@ test('an unavailable piece with no previous data publishes null, never fabricate
 test('a previously-unavailable guild does not poison carry-forward for the others', async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-unavail-'));
   try {
-    // Run 1: riot-act roster down with NO previous snapshot → published as unavailable.
     let oauth = await startFakeOauth();
     let api = await startFixtureApi({
       overrides: { '/data/wow/guild/onyxia/riot-act/roster': { status: 500 } },
@@ -241,7 +226,6 @@ test('a previously-unavailable guild does not poison carry-forward for the other
     assert.equal(readV2(outDir, 'manifest.json').guilds['riot-act'].status, 'unavailable');
     assert.deepEqual(validateV2Dir(path.join(outDir, 'v2')), []);
 
-    // Run 2: everything healthy — the previous snapshot must still be trusted.
     oauth = await startFakeOauth();
     api = await startFixtureApi();
     let r2;

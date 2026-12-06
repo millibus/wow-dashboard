@@ -1,11 +1,4 @@
-/* The banner: header controls over the stage. This is the dark half of the
-   site. The seam with the paper below is a hard edge that the front row of
-   the group photo steps across — their feet (and their shadows) land on the
-   paper, and their names are set there as a caption. */
-
 .banner {
-  /* The banner's contents share the paper's left edge: the page container's
-     gutter, not the viewport's. */
   --edge: max(var(--gutter), calc((100% - var(--page-max)) / 2 + var(--gutter)));
   position: relative;
   z-index: var(--z-banner);
@@ -13,7 +6,6 @@
   color: var(--on-stage);
 }
 
-/* ---------- Header (laid over the top of the scene) ---------- */
 .site-header {
   position: absolute;
   inset: 0 0 auto 0;
@@ -26,9 +18,6 @@
   background: linear-gradient(180deg, rgb(var(--stage-0-rgb) / 0.92) 0%, rgb(var(--stage-0-rgb) / 0.6) 60%, rgb(var(--stage-0-rgb) / 0) 100%);
 }
 
-/* Game switch: the pressed game is a solid cream key, so which game you are
-   in is the highest-contrast thing in the header. Each game is lettered in
-   its own display face. */
 .game-switch {
   display: flex;
   flex: none;
@@ -62,10 +51,6 @@
   color: var(--stage-0);
 }
 
-/* Guild switch: two names, the current one underlined in the faction's
-   bright tone. */
-/* It may shrink (names ellipsize) but never pushes the header wider than the
-   screen — which a fallback font on a 360px phone otherwise would. */
 .guild-switch {
   display: flex;
   flex: 0 1 auto;
@@ -115,8 +100,6 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  /* The one header item allowed to give way: with a wide fallback font the
-     row must clip this label, never push the page sideways. */
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -161,7 +144,6 @@
 
 :root[data-game="forever"] .header-tools { display: none; }
 
-/* ---------- Stage ---------- */
 .stage {
   position: relative;
   height: var(--stage-h);
@@ -213,9 +195,6 @@
   text-shadow: 0 1px 2px rgb(0 0 0 / 0.6);
 }
 
-/* The guild name at poster size, behind the figures. It fades toward the
-   ground so heads read against it, but never below 3:1 against the scene
-   (measured on both factions; the name is real heading text). stage.js sets the font-size to fit. */
 .poster {
   position: absolute;
   z-index: 1;
@@ -238,7 +217,6 @@
   .poster { color: CanvasText; background: none; }
 }
 
-/* Slim: the same name on a short band, for every view that is not the roster. */
 .stage.is-slim .poster {
   top: auto;
   bottom: 14px;
@@ -251,8 +229,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The slim band shows the scene's skyline, not its ground: the art keeps its
-   proportions and is slid down until the ridge line sits behind the name. */
 .stage.is-slim .scene-art {
   inset: auto 0 -8vw 0;
   height: auto;
@@ -266,7 +242,6 @@
   background: linear-gradient(90deg, rgb(var(--stage-0-rgb) / 0.82) 0%, rgb(var(--stage-0-rgb) / 0.35) 60%, rgb(var(--stage-0-rgb) / 0) 100%);
 }
 
-/* Forever: the word itself, in the old game's voice, over an empty camp. */
 .stage.is-forever .poster {
   top: 30%;
   font: 400 clamp(72px, 15vw, 210px)/0.9 var(--font-forever);
@@ -288,9 +263,6 @@
   border-bottom: 5px double #b98a4e;
 }
 
-/* ---------- The lineup ---------- */
-/* The box runs 30px past the bottom of the stage so the front row's feet and
-   shadows can land on the paper; everything else is clipped to the stage. */
 .lineup {
   position: absolute;
   inset: 0 0 -30px 0;
@@ -320,7 +292,6 @@
 .fig-r1 img { filter: brightness(0.5) saturate(0.72); transition: filter 180ms ease; }
 .fig:hover, .fig:focus-visible { transform: translateY(-4px); z-index: 70 !important; }
 .fig-r1:hover img, .fig-r1:focus-visible img { filter: none; }
-/* Two rings, light inside dark, so the focus mark holds on scene and paper. */
 .fig:focus-visible {
   outline: 2px solid var(--on-stage);
   outline-offset: -6px;
@@ -359,7 +330,6 @@
   background: radial-gradient(closest-side, rgb(38 24 14 / 0.5), rgb(38 24 14 / 0));
 }
 
-/* ---------- Captions: the front row, named on the paper ---------- */
 .stage-captions {
   position: relative;
   padding: 24px var(--gutter) 2px;
@@ -397,13 +367,11 @@
   color: var(--ink-3);
 }
 
-/* ---------- Tablets: the refresh button is icon-only, like on phones ---------- */
 @media (max-width: 1023px) {
   .btn-refresh { min-width: 36px; padding: 0 9px; }
   .btn-refresh .btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 
-/* ---------- Phones ---------- */
 @media (max-width: 768px) {
   .site-header {
     min-height: 50px;
@@ -417,7 +385,6 @@
   .guild-btn { padding: 0 6px; font-size: 16.5px; letter-spacing: 0.03em; gap: 5px; }
   .faction-dot { width: 7px; height: 7px; }
 
-  /* Freshness and refresh drop to a second line, at the right of the stage. */
   .header-tools {
     position: absolute;
     top: 48px;
