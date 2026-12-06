@@ -18,10 +18,8 @@
 
 <div class="legacy-notice">You're viewing the previous version of the dashboard. <a href="../">Open the new dashboard →</a></div>
 
-<!-- Raised by setSnapshotTimestamp() when the snapshot stops being refreshed. -->
 <div id="stale-banner" class="stale-banner" hidden></div>
 
-<!-- HEADER -->
 <header>
   <div class="header-inner">
     <div class="header-title">
@@ -43,7 +41,6 @@
   <div class="guild-stats" id="guild-stats"></div>
 </header>
 
-<!-- FILTER BAR -->
 <div class="filter-bar" id="filter-bar">
   <div class="filter-bar-section">
     <div class="filter-bar-label">Search</div>
@@ -89,7 +86,6 @@
   </div>
 </div>
 
-<!-- COMPARE BAR -->
 <div id="compare-bar" class="compare-bar hidden">
   <div class="compare-bar-inner">
     <span id="compare-char1" class="compare-name">— Pick a character</span>
@@ -100,7 +96,6 @@
   </div>
 </div>
 
-<!-- VIEW TABS -->
 <div class="view-tabs">
   <button class="view-tab active" id="tab-roster" onclick="switchView('roster')">⚔ Roster</button>
   <button class="view-tab" id="tab-readiness" onclick="switchView('readiness')">🎯 Readiness</button>
@@ -110,15 +105,12 @@
   <button class="view-tab" id="tab-mounts" onclick="switchView('mounts')">🐎 Mounts</button>
 </div>
 
-<!-- RESULTS / CHIPS (roster only) -->
 <div class="results-bar" id="active-chips"></div>
 
-<!-- MAIN GRID -->
 <div class="main-content" id="view-roster">
   <div id="character-grid" class="character-grid"></div>
 </div>
 
-<!-- READINESS VIEW -->
 <div class="main-content hidden" id="view-readiness">
   <div class="readiness-hero">
     <div>
@@ -146,7 +138,6 @@
   <div id="readiness-grid" class="readiness-grid"></div>
 </div>
 
-<!-- LEADERBOARD -->
 <div class="main-content hidden" id="view-leaderboard">
   <div class="leaderboard-controls">
     <div class="lb-control-group">
@@ -189,7 +180,6 @@
   <div id="leaderboard-table"></div>
 </div>
 
-<!-- PETS VIEW -->
 <div class="main-content hidden" id="view-pets">
   <div class="leaderboard-controls">
     <div class="lb-control-group">
@@ -218,7 +208,6 @@
   <div id="pets-grid" class="pets-grid"></div>
 </div>
 
-<!-- MOUNTS VIEW -->
 <div class="main-content hidden" id="view-mounts">
   <div class="leaderboard-controls">
     <div class="lb-control-group">
@@ -244,7 +233,6 @@
   <div id="mounts-grid" class="pets-grid"></div>
 </div>
 
-<!-- Raids View -->
 <div class="main-content hidden" id="view-raids">
   <div class="leaderboard-controls" style="flex-wrap:wrap;gap:12px">
     <div class="lb-control-group">
@@ -268,7 +256,6 @@
   <div id="raid-content" style="padding:16px 24px"></div>
 </div>
 
-<!-- Character Detail Modal -->
 <div id="modal" class="modal hidden" onclick="closeModal(event)">
   <div class="modal-content" id="modal-content">
     <button class="modal-close" onclick="closeModal()">✕</button>
@@ -276,7 +263,6 @@
   </div>
 </div>
 
-<!-- Compare Modal -->
 <div id="compare-modal" class="modal hidden" onclick="closeCompareModal(event)">
   <div class="modal-content modal-wide">
     <button class="modal-close" onclick="closeCompareModal()">✕</button>

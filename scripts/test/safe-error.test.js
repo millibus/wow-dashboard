@@ -1,5 +1,4 @@
 'use strict';
-// Unit tests for the safe-error sanitizer. Run with: node --test scripts/test/
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -20,8 +19,6 @@ function assertClean(str) {
   }
 }
 
-// A realistic axios-shaped 401 whose config/request carry the credentials in
-// several forms, mirroring what axios actually serializes.
 function fakeAxios401() {
   const err = new Error(`Request failed with status code 401 ${SENTINEL_SECRET}`);
   err.isAxiosError = true;

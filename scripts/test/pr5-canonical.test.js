@@ -1,9 +1,4 @@
 'use strict';
-// PR5 scenarios: canonical serialization and churn elimination — unchanged
-// data must produce byte-identical files (stable hashes, no git diffs) across
-// runs, in both output layers, while real changes still propagate.
-//
-// Run with: node --test scripts/test/
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -65,7 +60,7 @@ test('an unchanged second run produces byte-identical data files in both layers'
     const before = Object.fromEntries(files.map(f => [f, sha(path.join(outDir, f))]));
     const genBefore = fs.readFileSync(path.join(outDir, 'generated-at.json'), 'utf8');
 
-    await new Promise(r => setTimeout(r, 1100)); // ensure a different wall-clock second
+    await new Promise(r => setTimeout(r, 1100));
     oauth = await startFakeOauth();
     api = await startFixtureApi();
     let r;
@@ -80,8 +75,6 @@ test('an unchanged second run produces byte-identical data files in both layers'
       'generated-at.json is the freshness signal and always updates');
     assert.ok(r.stdout.includes('unchanged — not rewritten'), 'legacy writes are skipped when unchanged');
 
-    // The manifest's per-file hashes must match the reused bytes exactly, and
-    // sourceUpdatedAt must not advance when the roster data did not change.
     const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'v2/manifest.json'), 'utf8'));
     assert.equal(manifest.files['guilds/deaths-edge.json'].sha256, before['v2/guilds/deaths-edge.json']);
     const roster = JSON.parse(fs.readFileSync(path.join(outDir, 'v2/guilds/deaths-edge.json'), 'utf8'));

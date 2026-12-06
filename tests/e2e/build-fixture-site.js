@@ -1,10 +1,4 @@
 'use strict';
-// Builds the snapshot the browser tests run against: the REAL pipeline
-// (scripts/build-snapshot.js) driven by the fixture Blizzard API, written to a
-// temp dir. Nothing here talks to Blizzard, and no credentials are involved.
-//
-// Reusing the production builder means the e2e suite exercises the exact file
-// shapes the site ships — a schema change that breaks the UI fails here.
 
 const fs = require('node:fs');
 const path = require('node:path');

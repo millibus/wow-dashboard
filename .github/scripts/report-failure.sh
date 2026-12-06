@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Open or update ONE deduplicated incident issue when the data refresh fails.
-# - Creates the issue on the first failure.
-# - Comments only when the failure fingerprint changes, or after a reminder
-#   interval (so hourly repeats of the same failure stay silent).
-# - Bodies contain only the safe failure code and the run link — never logs,
-#   requests, headers, or credentials.
-# Env: GH_TOKEN, GH_REPO, FAILURE_CODE, RUN_URL
 set -euo pipefail
 
 TITLE="Data refresh pipeline is failing"
@@ -42,12 +35,9 @@ if [ -z "$existing" ]; then
   exit 0
 fi
 
-# Issue already open: find the fingerprint and time of the last update we made.
 info=$(gh issue view "$existing" --json body,comments,createdAt \
   --jq '{body: .body, createdAt: .createdAt, last: (.comments | if length > 0 then .[-1] else null end)}')
 last_text=$(echo "$info" | jq -r 'if .last then .last.body else .body end')
-# Fall back to the issue's creation time when there are no comments yet, so a
-# fresh incident does not immediately look older than the reminder interval.
 last_time=$(echo "$info" | jq -r 'if .last then .last.createdAt else .createdAt end')
 
 last_code=$(echo "$last_text" | sed -n 's/.*<!-- fingerprint:\([A-Za-z0-9_]*\) -->.*/\1/p' | head -1)

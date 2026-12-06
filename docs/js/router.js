@@ -1,9 +1,3 @@
-// URL <-> state sync. Only the query string is touched, so deep links work at
-// both the Pages subpath (/wow-dashboard/) and a custom-domain root.
-// Navigation (game, guild, tab, open character) uses pushState; rapid-fire
-// filter / search / sort changes use replaceState so Back doesn't replay
-// keystrokes. popstate applies the URL without writing history again.
-
 const NAV_KEYS = ['game', 'guild', 'tab', 'char'];
 const FILTER_KEYS = ['q', 'sort', 'scope', 'owners', 'classes', 'races', 'minlvl', 'compare',
   'metric', 'tier', 'diff', 'pc', 'kind', 'rarity', 'fav'];
@@ -15,20 +9,13 @@ export function readUrl() {
   const p = new URLSearchParams(location.search);
   const tierId = Number(p.get('tier'));
   const minLevel = Number(p.get('minlvl'));
-  // De-duplicated: ?compare=k,k would otherwise open a self-comparison.
   const compareKeys = [...new Set((p.get('compare') || '').split(',').filter(Boolean))].slice(0, 2);
   return {
-    // ?game=forever is the only value that leaves Retail; ?game=retail and
-    // anything unrecognised are Retail.
     game: p.get('game') === 'forever' ? 'forever' : 'retail',
     guild: p.get('guild') || null,
-    // The tab as written: main.js maps retired or unknown tabs (the old
-    // ?tab=readiness links) onto the roster.
     tab: p.get('tab') || 'roster',
     detailKey: p.get('char') || null,
     search: p.get('q') || '',
-    // Old links carry sort=ilvl; item level is only comparable at the level
-    // cap, so that order is now the level sort (level, then item level).
     sort: SORTS.includes(p.get('sort')) ? p.get('sort') : 'level',
     scope: SCOPES.includes(p.get('scope')) ? p.get('scope') : 'all',
     owners: new Set((p.get('owners') || '').split(',').filter(Boolean)),
@@ -49,7 +36,6 @@ export function readUrl() {
 
 export function buildQuery(s) {
   const p = new URLSearchParams();
-  // Retail is the default game and stays out of the URL; Forever is explicit.
   if (s.game === 'forever') p.set('game', 'forever');
   if (s.guild) p.set('guild', s.guild);
   if (s.tab && s.tab !== 'roster') p.set('tab', s.tab);
@@ -61,11 +47,7 @@ export function buildQuery(s) {
   if (s.classes?.size) p.set('classes', [...s.classes].sort().join(','));
   if (s.races?.size) p.set('races', [...s.races].sort().join(','));
   if (s.minLevel) p.set('minlvl', String(s.minLevel));
-  // `compare` present = compare mode on; its value = the picked keys, so a
-  // two-character comparison is itself a shareable link.
   if (s.tab === 'roster' && s.compareMode) p.set('compare', (s.compareKeys || []).join(','));
-  // Per-view state is only carried in the URL while its own tab is open, so a
-  // deep link stays about what the reader is actually looking at.
   if (s.tab === 'leaderboard' && s.category && s.category !== 'ilvl') p.set('metric', s.category);
   if (s.tab === 'raids') {
     if (s.tierId) p.set('tier', String(s.tierId));
@@ -88,24 +70,17 @@ export function syncUrl(state, changedKeys) {
   const query = buildQuery(state);
   if (query === location.search) return;
   const url = location.pathname + query + location.hash;
-  // Opening a comparison is navigation (Back should close it); picking the
-  // first of the two is not.
   const isNav = changedKeys.some(k => k === 'game' || k === 'guild' || k === 'tab' || k === 'detailKey')
     || (changedKeys.includes('compareKeys') && (state.compareKeys || []).length === 2);
   if (isNav) history.pushState(null, '', url);
   else history.replaceState(null, '', url);
 }
 
-// Rewrite the address in place (no history entry). Used once at boot when a
-// retired link — ?tab=readiness — was mapped onto the roster, so the address
-// bar stops advertising a view that no longer exists.
 export function normalizeUrl(state) {
   const query = buildQuery(state);
   if (query !== location.search) history.replaceState(null, '', location.pathname + query + location.hash);
 }
 
-// Wire popstate: `apply(urlState)` must update the store; the guard stops the
-// resulting state change from being re-written into history.
 export function onPopstate(apply) {
   window.addEventListener('popstate', () => {
     applyingPopstate = true;

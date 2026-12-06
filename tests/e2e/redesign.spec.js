@@ -1,8 +1,4 @@
 'use strict';
-// The redesign's own guarantees: the Retail / Forever game switch, the
-// Forever coming-soon state, the retired readiness feature, the stage, the
-// honest-data rules, keyboard focus across re-renders, and no sideways
-// scroll at phone, tablet and desktop widths.
 
 const { test, expect } = require('@playwright/test');
 const { stubRenders, blockFonts, overflowsSideways } = require('./helpers');
@@ -50,7 +46,6 @@ test.describe('game switch', () => {
   });
 
   test('the game is set before first paint, so a Forever link never flashes Retail', async ({ page }) => {
-    // Hold the module script: only the inline head script has run.
     let release;
     const gate = new Promise(r => { release = r; });
     await page.route('**/js/main.js', async route => { await gate; await route.continue(); });
@@ -90,7 +85,6 @@ test.describe('Forever (coming soon)', () => {
     await expect(page.locator('#stage')).toHaveClass(/is-forever/);
     await expect(page.locator('#guild-title')).toHaveText('Forever');
     await expect(page.locator('#view')).toContainText('There is no Forever guild so far');
-    // Nothing from the Retail roster leaks in, and nothing is invented.
     const text = await page.locator('body').innerText();
     for (const name of ['Decillin', 'Revän', 'Farshore', "Kel'thar"]) expect(text).not.toContain(name);
     expect(text).not.toMatch(/sample/i);
@@ -140,7 +134,6 @@ test.describe('readiness is retired', () => {
     await expect(page.getByRole('tab', { name: 'Roster' })).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('.char-card')).toHaveCount(4);
     await expect(page.locator('.empty-state')).toHaveCount(0);
-    // The address bar stops advertising the retired view.
     await expect(page).not.toHaveURL(/readiness|risk=/);
     await expect(page).toHaveURL(/guild=deaths-edge/);
   });
@@ -172,10 +165,7 @@ test.describe('the stage', () => {
     await page.goto(ALL);
     await expect(page.locator('#stage')).toHaveClass(/is-full/);
     await expect(page.locator('.fig.is-loaded')).toHaveCount(4);
-    // Front row, left to right, filled from the centre outwards: the highest
-    // level (Decillin, 90) and the next (Farshore, 85) take the middle.
     await expect(page.locator('#stage-captions .cap-name')).toHaveText(['Revän', 'Decillin', 'Farshore', "Kel'thar"]);
-    // Item level is only quoted at the level cap.
     await expect(page.locator('#stage-captions .cap', { hasText: 'Decillin' }).locator('.cap-sub')).toHaveText('Level 90 · ilvl 209');
     await expect(page.locator('#stage-captions .cap', { hasText: 'Farshore' }).locator('.cap-sub')).toHaveText('Level 85');
     await expect(page.locator('.stage-legend')).toContainText('highest level, then item level');
@@ -205,7 +195,6 @@ test.describe('the stage', () => {
     await expect(page.locator('.fig.is-loaded')).toHaveCount(3);
     await expect(page.locator('.fig')).toHaveCount(3);
     await expect(page.locator('#stage-captions')).not.toContainText('Decillin');
-    // The roster row is unaffected: the stage is not the only way in.
     await expect(page.locator('.char-card', { hasText: 'Decillin' })).toBeVisible();
   });
 
@@ -218,7 +207,6 @@ test.describe('the stage', () => {
     await expect(page.locator('#stage-captions')).toBeHidden();
     await expect(page.locator('#guild-title')).toBeVisible();
     await expect(page.locator('.char-card')).toHaveCount(4);
-    // Avatars fall back to initials rather than broken images.
     await expect(page.locator('.char-card .arch.is-empty').first()).toHaveText('D');
   });
 
@@ -232,7 +220,6 @@ test.describe('the stage', () => {
   });
 
   test('caps how many full renders load, and loads fewer on a phone', async ({ page }) => {
-    // A 40-member guild where everyone has a render.
     await page.route('**/data/v2/guilds/deaths-edge.json*', async route => {
       const res = await route.fetch();
       const roster = JSON.parse(await res.text());
@@ -265,7 +252,6 @@ test.describe('the stage', () => {
 
 test.describe('honest data', () => {
   test('owner ids are never shown; alts are grouped quietly on the sheet', async ({ page }) => {
-    // Give Decillin's owner a second character so the grouping is visible.
     await page.route('**/data/v2/guilds/deaths-edge.json*', async route => {
       const res = await route.fetch();
       const roster = JSON.parse(await res.text());
@@ -276,7 +262,6 @@ test.describe('honest data', () => {
     await expect(page.locator('.char-card')).toHaveCount(4);
     expect(await page.locator('body').innerText()).not.toMatch(/user\d/i);
     await page.getByRole('button', { name: 'Class, race, level' }).click();
-    // No labels in the manifest: no player filter is offered at all.
     await expect(page.locator('#filter-panel')).not.toContainText('Player');
 
     await page.locator('.char-card', { hasText: 'Decillin' }).click();
@@ -284,8 +269,6 @@ test.describe('honest data', () => {
     const dialog = page.locator('#detail-dialog');
     await expect(dialog).toContainText('Same player, other characters');
     expect(await dialog.innerText()).not.toMatch(/user\d/i);
-    // Stepping to the alt keeps the sheet open, and closing still returns
-    // focus to the row the reader started from.
     await dialog.getByRole('button', { name: /Farshore/ }).click();
     await expect(page.locator('.detail-title')).toHaveText('Farshore');
     await expect(page).toHaveURL(/char=us-thrall-207690005/);
@@ -328,7 +311,6 @@ test.describe('honest data', () => {
     await expect(row.locator('.fig-level b')).toHaveText('32');
     await expect(row.locator('.fig-ilvl b')).toHaveText('—');
     await expect(row.locator('.arch.is-empty')).toHaveText('N');
-    // Listed last: lowest level.
     await expect(page.locator('.char-name').last()).toHaveText('Nobodyhome');
 
     await row.click();
@@ -338,7 +320,7 @@ test.describe('honest data', () => {
     await expect(dialog.locator('.detail-ilvl b')).toHaveText('—');
     await expect(dialog).not.toContainText('could not be loaded');
     await expect(dialog.locator('.gear-table')).toHaveCount(0);
-    expect(characterFetches).toBe(0); // nothing to fetch, so nothing fetched
+    expect(characterFetches).toBe(0);
     expect(await dialog.innerText()).not.toMatch(/\b0\b/);
   });
 
@@ -355,7 +337,6 @@ test.describe('honest data', () => {
     await page.getByRole('button', { name: 'See achievement points instead' }).click();
     await expect(page).toHaveURL(/metric=achievements/);
     await expect(page.locator('.lb-table tbody tr').first()).toBeVisible();
-    // The roster's lead sentence says the same thing in words.
     await page.getByRole('tab', { name: 'Roster' }).click();
     await expect(page.locator('#stats')).toContainText('Highest level so far: 88 of 90');
   });
@@ -444,7 +425,7 @@ test.describe('keyboard focus survives a re-render', () => {
     ]) {
       await locator.focus();
       await page.keyboard.press('Shift+Tab');
-      await page.keyboard.press('Tab'); // arrive by keyboard so :focus-visible applies
+      await page.keyboard.press('Tab');
       const ring = await locator.evaluate(node => {
         const s = getComputedStyle(node);
         return { style: s.outlineStyle, width: parseFloat(s.outlineWidth) };
@@ -466,8 +447,6 @@ test.describe('layout', () => {
     ['compare', `${ALL}&compare=us-onyxia-207690001,us-onyxia-207690003`, '#compare-dialog[open] tbody tr'],
     ['Forever', '/?game=forever', '.forever'],
   ];
-  // 390 is a phone, 820 a tablet (the old site overflowed between 770 and
-  // 920), 1440 a laptop. 769 and 900 sit just past the layout breakpoints.
   for (const [width, height] of [[390, 844], [769, 1024], [820, 1180], [900, 800], [1440, 900]]) {
     test(`nothing scrolls sideways at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height });
@@ -490,7 +469,6 @@ test.describe('layout', () => {
       }));
       await route.fulfill({ response: res, body: JSON.stringify(roster) });
     });
-    // Fonts are blocked in this file, so this also covers the fallback faces.
     for (const width of [320, 360, 390, 820, 1440]) {
       await page.setViewportSize({ width, height: 844 });
       await page.goto(ALL);
@@ -506,9 +484,7 @@ test.describe('layout', () => {
     const row = await page.locator('.char-card').first().boundingBox();
     const nav = await page.locator('#bottom-nav').boundingBox();
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
-    // The whole first row sits above the bottom navigation.
     expect(row.y + row.height).toBeLessThanOrEqual(nav.y);
-    // And the stage is still a stage: at least a third of the screen.
     const stage = await page.locator('#stage').boundingBox();
     expect(stage.height).toBeGreaterThanOrEqual(280);
   });
@@ -521,13 +497,11 @@ test.describe('layout', () => {
     const seam = stage.y + stage.height;
     expect(fig.y).toBeLessThan(seam);
     expect(fig.y + fig.height).toBeGreaterThan(seam);
-    // The captions sit on the page, directly under the seam.
     const caps = await page.locator('#stage-captions').boundingBox();
     expect(caps.y).toBeGreaterThanOrEqual(seam - 1);
   });
 });
 
-// Regressions found by the independent pre-release QA pass.
 test.describe('pre-release QA fixes', () => {
   test('a game picked while the manifest is still loading is kept', async ({ page }) => {
     let release;
@@ -537,7 +511,6 @@ test.describe('pre-release QA fixes', () => {
     await page.getByRole('button', { name: 'Forever', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-game', 'forever');
     release();
-    // Boot has finished once the refresh button is enabled.
     await expect(page.locator('#refresh')).toBeEnabled();
     await expect(page.locator('html')).toHaveAttribute('data-game', 'forever');
     await expect(page).toHaveURL(/[?&]game=forever/);
@@ -590,8 +563,6 @@ test.describe('pre-release QA fixes', () => {
   });
 
   test('a slow first roster response cannot overwrite a newer snapshot', async ({ page }) => {
-    // Hold the first roster request, let a refresh swap in a newer snapshot,
-    // then release the old response: the newer roster must stay on screen.
     let releaseOld;
     const heldOld = new Promise(resolve => { releaseOld = resolve; });
     let rosterCalls = 0;
@@ -600,7 +571,6 @@ test.describe('pre-release QA fixes', () => {
       const manifest = await (await route.fetch()).json();
       if (newer) {
         manifest.snapshotId = `${manifest.snapshotId}-newer`;
-        // No hash for the roster, so the app refetches it without a buster.
         delete manifest.files['guilds/deaths-edge.json'];
       }
       await route.fulfill({ json: manifest });

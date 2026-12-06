@@ -1,12 +1,5 @@
-// === Config ===
-// Data source: hourly JSON snapshots in `data/` (built by scripts/build-snapshot.js).
-// API_BASE is an optional live-API fallback for local dev when serving via the
-// Express server (api/server.js). Leave '' on the public Pages site — snapshots
-// are the source of truth there.
 const API_BASE = '';
 
-// Fetch a static snapshot first; fall back to the live API if available and
-// the snapshot is missing (e.g. serving via Express before any snapshot exists).
 async function fetchData(staticPath, apiPath) {
   try {
     const res = await fetch(`../data/${staticPath}`, { cache: 'no-cache' });
@@ -20,20 +13,12 @@ async function fetchData(staticPath, apiPath) {
   return res.json();
 }
 
-// The snapshot age is the dashboard's health signal. A small grey "29d ago"
-// is easy to miss — which is how a month of failed refreshes went unnoticed —
-// so past a day the age is color-coded AND a banner is raised that says the
-// pipeline itself is likely down.
 const STALE_WARN_MS = 24 * 3600e3;
 const STALE_ALERT_MS = 7 * 86400e3;
 const ACTIONS_URL = 'https://github.com/millibus/wow-dashboard/actions/workflows/refresh-data.yml';
 
 const UNREADABLE_MSG = 'The snapshot timestamp could not be read, so this data may be out of date.';
 
-// Auto-refresh: an open, visible tab re-checks generated-at.json on this
-// cadence and reloads the guild quietly (filters and view kept) only when the
-// snapshot timestamp actually moved. The age label re-renders every minute so
-// "Snapshot 5m ago" never goes stale on a tab left open.
 const AUTO_REFRESH_MS = 5 * 60e3;
 const AGE_TICK_MS = 60e3;
 let snapshotTs = NaN;
@@ -61,9 +46,6 @@ function setSnapshotTimestamp() {
 
 function renderSnapshotAge() {
       const el = document.getElementById('last-updated');
-      // A truthy but unparsable ts (NaN) must take the unreadable path, not
-      // sail through every comparison as false and render "Snapshot NaNd ago"
-      // with no warning at all — the exact silence this banner exists to end.
       const ts = snapshotTs;
       if (!Number.isFinite(ts)) {
         if (el) {
@@ -92,13 +74,10 @@ function renderSnapshotAge() {
         showStaleBanner(ageMs >= STALE_ALERT_MS ? 'alert' : 'warn',
           `This data is ${age} old — the hourly refresh has not succeeded since then.`);
       } else {
-        // Refresh and guild switch re-run this: a banner raised by an earlier
-        // reading must come down once the data is fresh again.
         hideStaleBanner();
       }
 }
 
-// Quiet background check: reload only when a newer snapshot was published.
 async function autoRefresh() {
   if (refreshing) return;
   const before = snapshotTs;
@@ -106,7 +85,6 @@ async function autoRefresh() {
   if (Number.isFinite(ts) && ts !== before) await refreshData({ quiet: true });
 }
 
-// Everything cached per snapshot is dropped so each tab refetches on demand.
 function invalidateSnapshotCaches() {
   raidLoaded = false;
   raidData = null;
@@ -150,14 +128,11 @@ function startAutoRefresh() {
   window.addEventListener('online', () => autoRefresh());
 }
 
-// Built with createElement/textContent — no interpolation of fetched values.
 function showStaleBanner(level, message) {
   const banner = document.getElementById('stale-banner');
   if (!banner) return;
   banner.replaceChildren();
   banner.className = `stale-banner is-${level}`;
-  // Announced to screen readers when it appears: 'alert' interrupts, 'status'
-  // waits for a pause.
   banner.setAttribute('role', level === 'alert' ? 'alert' : 'status');
   banner.setAttribute('aria-atomic', 'true');
   banner.hidden = false;
@@ -178,9 +153,6 @@ function hideStaleBanner() {
   banner.className = 'stale-banner';
 }
 
-// Encode a value as a JS string literal that is safe INSIDE a double-quoted
-// HTML attribute (the inline onclick handlers below). A name like Kel'thar
-// used to break the handler outright; anything markup-shaped is escaped.
 function jsArg(value) {
   return JSON.stringify(String(value))
     .replace(/&/g, '&amp;')
@@ -197,14 +169,7 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
-// ============================
-// OWNER MAP — edit this!
-// Map character names (exact, case-sensitive) to their owner.
-// Owner labels are intentionally anonymized (user1/user2/user3) on the
-// public dashboard. Edit privately if you want personalized labels.
-// ============================
 const OWNER_MAP = {
-  // user1's characters:
   'Sanicon': 'user1',
   'Harclive': 'user1',
   'Phenis': 'user1',
@@ -225,7 +190,6 @@ const OWNER_MAP = {
   'Asdan': 'user1',
   'Wetseamen': 'user1',
 
-  // user2's characters:
   'Apocalypsic': 'user2',
   'Oathos': 'user2',
   'Incantation': 'user2',
@@ -233,7 +197,6 @@ const OWNER_MAP = {
   'Zeison': 'user2',
   'Stray': 'user2',
 
-  // user3's characters:
   'Hollyballs': 'user3',
   'Darthfurball': 'user3',
   'Revän': 'user3',
@@ -248,10 +211,8 @@ const OWNER_MAP = {
   'Demonik': 'user3',
   'Alduen': 'user3',
   'Dendis': 'user3',
-  // user1's Alliance characters (Riot Act):
   'Huejanus': 'user1',
   'Lumian': 'user1',
-  // user3's Alliance characters (Riot Act):
   'Krisis': 'user3',
   'Grrumpy': 'user3',
   'Jacoby': 'user3',
@@ -267,7 +228,6 @@ const OWNER_COLORS = {
   user3: '#f59e0b',
 };
 
-// WoW class colors
 const CLASS_COLORS = {
   'Death Knight': '#C41E3A',
   'Demon Hunter': '#A330C9',
@@ -284,10 +244,9 @@ const CLASS_COLORS = {
   'Warrior': '#C69B3A',
 };
 
-// === Filter State ===
 let allMembers = [];
 let sortBy = 'ilvl';
-let filterOwners = new Set(); // empty = all
+let filterOwners = new Set();
 let filterClasses = new Set();
 let filterRaces = new Set();
 let minLevel = 0;
@@ -296,15 +255,8 @@ let compareMode = false;
 let compareSelection = [null, null];
 let currentGuildSlug = 'deaths-edge';
 
-// 'active' = owned characters logged in within ARCHIVE_THRESHOLD_DAYS
-// 'archive' = owned characters that haven't logged in for that long (or never)
-// 'all'     = every owned character regardless of last login
-// Non-owned characters are never shown — the dashboard is scoped to the OWNER_MAP crew.
 const ARCHIVE_THRESHOLD_DAYS = 30;
 let viewScope = 'active';
-// When the roster's data was current. "Active" is measured from here, not from
-// the viewer's clock: otherwise a snapshot that stops refreshing slowly moves
-// every character into the archive and the default view goes empty.
 let rosterAsOf = NaN;
 
 function isOwned(m) {
@@ -327,13 +279,11 @@ function scopedMembers() {
   return allMembers.filter(inViewScope);
 }
 
-// === Init ===
 window.addEventListener('DOMContentLoaded', () => {
   loadFromURL();
   loadGuild(false);
   startAutoRefresh();
 
-  // ESC closes any open modal
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
       document.getElementById('modal')?.classList.add('hidden');
@@ -341,7 +291,6 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Back-to-top button
   const btn = document.createElement('button');
   btn.id = 'back-to-top';
   btn.innerHTML = '↑';
@@ -359,18 +308,15 @@ function switchGuild(slug) {
   currentGuildSlug = slug;
   raidLoaded = false;
   raidData = null;
-  // Update toggle buttons
   document.querySelectorAll('.guild-toggle-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.slug === slug);
   });
-  // Update header title
   const titles = { 'deaths-edge': "Death's Edge", 'riot-act': 'Riot Act' };
   const subtitles = { 'deaths-edge': '🔴 Horde — Onyxia-US', 'riot-act': '🔵 Alliance — Onyxia-US' };
   const h1 = document.querySelector('h1');
   const sub = document.querySelector('.subtitle');
   if (h1) h1.textContent = titles[slug] || slug;
   if (sub) sub.textContent = subtitles[slug] || 'Onyxia-US';
-  // Reset filters
   filterOwners = new Set();
   filterClasses = new Set();
   filterRaces = new Set();
@@ -385,8 +331,6 @@ function getOwner(name) {
   return OWNER_MAP[name] || null;
 }
 
-// `quiet`: a background refresh keeps the current cards on screen (no
-// skeleton flash) and, if it fails, leaves them there rather than an error.
 async function loadGuild(forceRefresh, { quiet = false } = {}) {
   try {
     if (!quiet) {
@@ -424,7 +368,6 @@ async function loadGuild(forceRefresh, { quiet = false } = {}) {
 }
 
 function buildFilterOptions() {
-  // Status pills (Active / Archive / All) — counts use the OWNER_MAP crew only
   const owned = allMembers.filter(isOwned);
   const activeCount  = owned.filter(isActiveByLogin).length;
   const archiveCount = owned.length - activeCount;
@@ -441,7 +384,6 @@ function buildFilterOptions() {
       </button>`).join('');
   }
 
-  // Owner / class / race pills are scoped to the current view
   const base = scopedMembers();
 
   const ownerEl = document.getElementById('filter-owners');
@@ -467,11 +409,9 @@ function buildFilterOptions() {
     return `<button class="filter-pill" data-group="race" data-val="${r}" onclick="toggleFilter('race','${r}',this)">${r} <span class="pill-count">${count}</span></button>`;
   }).join('');
 
-  // Sort select
   const sortEl = document.getElementById('sort-select');
   sortEl.value = sortBy;
 
-  // Restore active pill states from URL-loaded filter sets
   filterOwners.forEach(v => {
     const btn = document.querySelector(`[data-group="owner"][data-val="${v}"]`);
     if (btn) { btn.classList.add('active'); document.querySelector('[data-group="owner"][data-val=""]')?.classList.remove('active'); }
@@ -540,7 +480,6 @@ function clearFilters() {
   document.querySelectorAll('.filter-pill').forEach(b => b.classList.remove('active'));
   const allOwnerBtn = document.querySelector('[data-group="owner"][data-val=""]');
   if (allOwnerBtn) allOwnerBtn.classList.add('active');
-  // Restore Status pill highlight after the wholesale removal above
   document.querySelectorAll('[data-group="status"]').forEach(b => {
     b.classList.toggle('active', b.dataset.val === viewScope);
   });
@@ -551,8 +490,6 @@ function clearFilters() {
 function setViewScope(scope, btn) {
   if (!['active', 'archive', 'all'].includes(scope)) return;
   viewScope = scope;
-  // Owner / class / race filters can become incompatible with the new scope
-  // (e.g. an owner with zero archived chars). Clear them for predictability.
   filterOwners.clear();
   filterClasses.clear();
   filterRaces.clear();
@@ -732,13 +669,11 @@ function renderCard(m) {
     </div>`;
 }
 
-// === View Switching ===
 let currentView = 'roster';
 let lbOwnerFilter = '';
 let readinessOwnerFilter = '';
 let readinessRiskFilter = '';
 
-// === Readiness Radar ===
 function buildReadinessOwnerFilter() {
   const el = document.getElementById('readiness-owner-filter');
   if (!el) return;
@@ -873,7 +808,6 @@ function switchView(view) {
   document.getElementById('view-pets').classList.toggle('hidden', view !== 'pets');
   document.getElementById('view-mounts').classList.toggle('hidden', view !== 'mounts');
   document.getElementById('active-chips').classList.toggle('hidden', view !== 'roster');
-  // Hide roster filter bar on non-roster tabs
   const filterBar = document.getElementById('filter-bar');
   if (filterBar) filterBar.classList.toggle('hidden', view !== 'roster');
   document.getElementById('tab-roster').classList.toggle('active', view === 'roster');
@@ -1059,7 +993,6 @@ function renderLeaderboard() {
     </table>`;
 }
 
-// === Full Body Hover ===
 let hoverTimeout;
 function showFullBody(card) {
   const url = card.getAttribute('data-fullbody');
@@ -1091,7 +1024,6 @@ function hideFullBody() {
   if (tip) tip.style.display = 'none';
 }
 
-// === Detail Modal ===
 async function openDetail(name, realm) {
   const modal = document.getElementById('modal');
   const body = document.getElementById('modal-body');
@@ -1212,7 +1144,6 @@ function closeModal(event) {
   }
 }
 
-// === Compare Mode ===
 function toggleCompareMode() {
   compareMode = !compareMode;
   compareSelection = [null, null];
@@ -1369,7 +1300,6 @@ function closeCompareModal(event) {
   }
 }
 
-// === Mounts Tab ===
 let mountsData = null;
 let mountsFilter = 'all';
 
@@ -1395,8 +1325,6 @@ async function loadMounts() {
 }
 
 let collectionsCache = null;
-// Bumped whenever cached snapshot data is dropped, so dropdowns built from
-// the old snapshot know to rebuild.
 let snapshotGen = 0;
 
 async function ensureCollections() {
@@ -1408,16 +1336,10 @@ async function ensureCollections() {
   } catch (_) {}
 }
 
-// The character pickers list only owned characters the snapshot actually has
-// this collection for — a name in the list always loads — and are rebuilt
-// for each guild and each new snapshot, never left holding the last guild's.
 async function buildCollectionCharSelect(kind, placeholder) {
   const sel = document.getElementById(`${kind}-char-select`);
   const grid = document.getElementById(`${kind}-grid`);
   const summary = document.getElementById(`${kind}-summary`);
-  // Capture what this build is for BEFORE awaiting: a guild switch or new
-  // snapshot during the fetch must abandon this build, not stamp an empty
-  // picker as built for the new guild.
   const builtFor = `${currentGuildSlug}:${snapshotGen}`;
   await ensureCollections();
   if (builtFor !== `${currentGuildSlug}:${snapshotGen}`) return;
@@ -1439,7 +1361,6 @@ async function buildCollectionCharSelect(kind, placeholder) {
   if (previous && [...sel.options].some(o => o.value === previous)) {
     sel.value = previous;
   } else {
-    // The previously shown character is not in this guild/snapshot.
     if (kind === 'pets') petsData = null; else mountsData = null;
     if (summary) summary.textContent = '';
     if (grid) grid.innerHTML = collectionPlaceholder(placeholder);
@@ -1499,7 +1420,6 @@ function renderMounts() {
   }).join('');
 }
 
-// === Pets Tab ===
 let petsData = null;
 let petsRarityFilter = '';
 let petsFavOnly = false;
@@ -1584,9 +1504,6 @@ function renderPets() {
   }).join('');
 }
 
-// ============================================================
-// URL-based routing — shareable, bookmarkable dashboard state
-// ============================================================
 function updateURL() {
   const params = new URLSearchParams();
   if (currentGuildSlug !== 'deaths-edge') params.set('guild', currentGuildSlug);
@@ -1618,7 +1535,6 @@ function loadFromURL() {
   if (params.has('lbowner')) lbOwnerFilter = params.get('lbowner');
   if (params.has('readyowner')) readinessOwnerFilter = params.get('readyowner');
   if (params.has('readiness')) readinessRiskFilter = params.get('readiness');
-  // tab is applied after guild data loads (see applyURLTab)
 }
 
 function applyURLTab() {
@@ -1632,9 +1548,6 @@ function applyURLTab() {
   if (tab && tab !== 'roster') switchView(tab);
 }
 
-// ============================================================
-// Raid Progress Tab
-// ============================================================
 let raidData = null;
 let raidLoaded = false;
 let raidDiff = 'normal';
@@ -1710,10 +1623,6 @@ function renderRaids() {
     return;
   }
 
-  // Unknown is never zero — but an empty `tiers` IS a real zero: the pipeline
-  // omits a member whose raid fetch failed (with nothing to carry forward),
-  // so a member present with no tiers was fetched and has no kills. Only a
-  // file with no member records at all means the progress is unknown.
   if (!(raidData.members || []).length) {
     el.innerHTML = '<div class="empty-state" style="padding:60px;text-align:center;color:var(--text-dim)">' +
       'Raid progress is not in this snapshot. It will appear after the next successful data refresh.</div>';
@@ -1723,14 +1632,11 @@ function renderRaids() {
   const bossList = tierDef.bosses || [];
   const bossCount = bossList.length;
 
-  // Filter + sort members. Restrict to the OWNER_MAP crew so raid view stays
-  // consistent with the rest of the dashboard.
   let members = (raidData.members || []).filter(m => {
     if (!getOwner(m.name)) return false;
     if (raidOwnerFilter && getOwner(m.name) !== raidOwnerFilter) return false;
     return true;
   });
-  // Sort by kills desc in selected diff/tier
   members = members.sort((a, b) => {
     const ta = a.tiers?.find(t => t.id === tierDef.id);
     const tb = b.tiers?.find(t => t.id === tierDef.id);
@@ -1740,7 +1646,6 @@ function renderRaids() {
     return a.name.localeCompare(b.name);
   });
 
-  // Summary bar
   const totalKills = members.filter(m => {
     const t = m.tiers?.find(t => t.id === tierDef.id);
     return t && t.bosses.some(b => (b.kills[raidDiff] || 0) > 0);
@@ -1748,12 +1653,10 @@ function renderRaids() {
 
   const diffLabel = raidDiff.charAt(0).toUpperCase() + raidDiff.slice(1);
 
-  // Boss header row
   const bossHeaders = bossList.map(b =>
     `<div class="raid-boss-header" title="${b.name}">${b.short || b.name.split(' ')[0]}</div>`
   ).join('');
 
-  // Member rows
   const rows = members.map(m => {
     const owner = getOwner(m.name);
     const ownerColor = owner ? OWNER_COLORS[owner] : 'var(--text-dim)';

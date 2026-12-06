@@ -1,8 +1,4 @@
 'use strict';
-// Static server for the browser tests. Serves the REAL docs/ tree at / (so
-// the dashboard at / and V1 at /v1/ are the shipped sources, not copies) and
-// the fixture-built snapshot at /data/, which is exactly the layout GitHub
-// Pages publishes.
 
 const http = require('node:http');
 const fs = require('node:fs');
@@ -21,7 +17,6 @@ const TYPES = {
   '.svg': 'image/svg+xml',
 };
 
-// Resolve inside the allowed root or refuse — no traversal out of the tree.
 function resolveWithin(root, rel) {
   const full = path.join(root, rel);
   const normalizedRoot = path.resolve(root) + path.sep;
@@ -32,8 +27,6 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   let pathname;
   try {
-    // Malformed percent-encoding throws; an uncaught throw here would take the
-    // server down and fail the whole Playwright run.
     pathname = decodeURIComponent(url.pathname);
   } catch (_) {
     res.writeHead(400, { 'content-type': 'text/plain' });

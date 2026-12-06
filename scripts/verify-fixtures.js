@@ -1,12 +1,5 @@
 #!/usr/bin/env node
 'use strict';
-// Data-independent verification of a fixture file: serve it as the Blizzard
-// API, run the real pipeline against it, and validate BOTH output layers
-// with the schema validators. Nothing here asserts specific characters or
-// values, so it works for the synthetic fixtures and for a fresh capture of
-// real responses alike.
-//
-//   node scripts/verify-fixtures.js [path/to/fixtures.json]
 
 const fs = require('node:fs');
 const os = require('node:os');
