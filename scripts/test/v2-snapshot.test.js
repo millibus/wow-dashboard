@@ -308,7 +308,37 @@ test('v2 validation lists null and missing-identity character files as errors', 
   assert.ok(problems.includes(rel + ': detail.equipment must be an array or null'));
 });
 
-test('a second media outage keeps a previous null avatar unavailable', async t => {
+test('a media outage carries forward a saved main render without an avatar', async t => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-main-render-'));
+  t.after(() => fs.rmSync(outDir, { recursive: true, force: true }));
+  const oauth = await startFakeOauth();
+  t.after(() => oauth.server.close());
+  const mediaPath = '/profile/wow/character/onyxia/decillin/character-media';
+  const mainRawUrl = 'https://example.test/decillin-main.png';
+  const overrides = {
+    [mediaPath]: { status: 200, body: { assets: [{ key: 'main-raw', value: mainRawUrl }] } },
+  };
+  const api = await startFixtureApi({ overrides });
+  t.after(() => api.server.close());
+  const rel = 'characters/deaths-edge/' + DECILLIN + '.json';
+
+  const fresh = await runSnapshot(outDir, api, oauth);
+  assert.equal(fresh.code, 0, fresh.stderr);
+  const saved = readV2(outDir, rel);
+  assert.equal(saved.detail.avatarUrl, null);
+  assert.equal(saved.detail.mainRawUrl, mainRawUrl);
+  assert.equal(saved.components.media, 'fresh');
+
+  overrides[mediaPath] = { status: 500 };
+  const degraded = await runSnapshot(outDir, api, oauth);
+  assert.equal(degraded.code, 0, degraded.stderr);
+  const carried = readV2(outDir, rel);
+  assert.equal(carried.detail.avatarUrl, null);
+  assert.equal(carried.detail.mainRawUrl, mainRawUrl);
+  assert.equal(carried.components.media, 'carried_forward');
+});
+
+test('a second media outage keeps previously empty media unavailable', async t => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-null-avatar-'));
   t.after(() => fs.rmSync(outDir, { recursive: true, force: true }));
   const oauth = await startFakeOauth();
@@ -323,6 +353,7 @@ test('a second media outage keeps a previous null avatar unavailable', async t =
     assert.equal(result.code, 0, result.stderr);
     const char = readV2(outDir, rel);
     assert.equal(char.detail.avatarUrl, null);
+    assert.equal(char.detail.mainRawUrl, null);
     assert.equal(char.components.media, 'unavailable', 'media status on run ' + (run + 1));
   }
 });

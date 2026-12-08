@@ -225,7 +225,7 @@ function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
     const PIECES = {
       equipment: { fields: ['equipment'], has: d => Array.isArray(d.equipment) },
       statistics: { fields: ['stats'], has: d => !!d.stats },
-      media: { fields: ['avatarUrl', 'mainRawUrl'], has: d => d.avatarUrl != null },
+      media: { fields: ['avatarUrl', 'mainRawUrl'], has: d => d.avatarUrl != null || d.mainRawUrl != null },
       achievements: { fields: ['lifeStats'], has: d => !!d.lifeStats },
     };
     let detail = m.detail;

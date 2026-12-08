@@ -17,7 +17,7 @@ const {
 const CONFIG = loadConfig();
 const app = express();
 const cache = new NodeCache({ stdTTL: 300 }); // 5 min default
-const guildCache = new NodeCache({ stdTTL: 900 }); // 15 min for guild roster
+const guildCache = new NodeCache({ stdTTL: 900 }); // 15 min for guild data
 const raidCache = new NodeCache({ stdTTL: 1800 }); // 30 min — raid data changes slowly
 
 app.use(cors());
@@ -44,6 +44,16 @@ const GUILDS = {
   'riot-act':    { slug: 'riot-act',    realm: 'onyxia', faction: 'alliance' },
 };
 
+async function getGuildRoster(realm, slug) {
+  const key = `guild-roster:${slug}`;
+  const cached = guildCache.get(key);
+  if (cached) return cached;
+
+  const roster = await bnet(`/data/wow/guild/${realm}/${slug}/roster?namespace=profile-us`);
+  guildCache.set(key, roster);
+  return roster;
+}
+
 app.get('/api/guild', async (req, res) => {
   try {
     const slug = req.query.slug || 'deaths-edge';
@@ -54,7 +64,7 @@ app.get('/api/guild', async (req, res) => {
     const cached = guildCache.get(cacheKey);
     if (cached) return res.json(cached);
 
-    const rosterData = await bnet(`/data/wow/guild/${guildConfig.realm}/${slug}/roster?namespace=profile-us`);
+    const rosterData = await getGuildRoster(guildConfig.realm, slug);
     const members = (rosterData.members || []).filter(m => (m.character?.level || 0) >= 10);
 
     const chars = await batched(members, 5, async (m) => {
@@ -142,21 +152,16 @@ app.get('/api/guild/raid-progress', async (req, res) => {
     const cached = raidCache.get(guildKey);
     if (cached) return res.json(cached);
 
-    const guildData = await (async () => {
-      const gCached = guildCache.get(`guild:${slug}`);
-      if (gCached) return gCached;
-      return bnet(`/data/wow/guild/${realm}/${slug}/roster?namespace=profile-us`);
-    })();
-
-    const members = (guildData.members || [])
-      .map(m => m.character || m)
-      .filter(ch => ch.level >= CONFIG.raidMinLevel)
+    const roster = await getGuildRoster(realm, slug);
+    const members = (roster.members || [])
+      .map(m => m.character)
+      .filter(ch => ch?.level >= CONFIG.raidMinLevel)
       .slice(0, CONFIG.limits.raidMemberCap);
 
     const results = await batched(
       members,
       5,
-      ch => fetchRaidProgress(ch.realmSlug || ch.realm?.slug || realm, ch.name),
+      ch => fetchRaidProgress(ch.realm?.slug || realm, ch.name),
       200,
     );
 

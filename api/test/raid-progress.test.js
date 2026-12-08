@@ -13,6 +13,7 @@ beforeEach(async t => {
   roster = [];
   upstream = t.mock.method(blizzard, 'bnet', async () => ({ members: roster }));
   t.mock.method(blizzard, 'fetchCharacter', async (realmSlug, name) => {
+    if (name === 'Farshore') return null;
     const { level } = roster.find(m => m.character.name === name).character;
     return { realmSlug, name, level, realm: realmSlug };
   });
@@ -37,17 +38,17 @@ function member(name, level = 80, realm = 'onyxia') {
   return { character: { name, level, realm: { slug: realm } } };
 }
 
-test('raid progress can read the flattened roster cached by /api/guild', async () => {
+test('raid progress includes eligible members whose profiles failed on /api/guild', async () => {
   roster = [member('Decillin'), member('Farshore', 85, 'thrall'), member('Lowbie', 79)];
   const guild = await fetch(base + '/api/guild');
   assert.equal(guild.status, 200);
-  assert.equal((await guild.json()).members.length, 3);
+  assert.deepEqual((await guild.json()).members.map(m => m.name), ['Decillin', 'Lowbie']);
   const response = await fetch(base + '/api/guild/raid-progress');
   assert.equal(response.status, 200);
   assert.deepEqual((await response.json()).members, [
     { realm: 'onyxia', name: 'Decillin' }, { realm: 'thrall', name: 'Farshore' },
   ]);
-  assert.equal(upstream.mock.callCount(), 1, 'raid progress reused the guild roster cache');
+  assert.equal(upstream.mock.callCount(), 1, 'raid progress reused the raw roster');
 });
 
 test('raid progress caps the uncached roster at the configured raid member limit', async () => {
