@@ -132,6 +132,12 @@ function summarizeMember(m, detail, owner) {
   };
 }
 
+function carriedState(state) { return state === 'fresh' ? 'carried_forward' : state; }
+
+function carriedComponents(components) {
+  return Object.fromEntries(Object.entries(components || {}).map(([name, state]) => [name, carriedState(state)]));
+}
+
 // Merge one guild's fetch result with the previous snapshot.
 // Returns { status, roster, characters: Map<key, detailFile>, collections:
 //           Map<key, file>, collectionsIndex, raids, counts, errors }
@@ -150,20 +156,30 @@ function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
     }
     const characters = new Map();
     const collections = new Map();
-    for (const member of prevGuild.roster.members) {
+    const members = prevGuild.roster.members.map(member => ({
+      ...member, components: carriedComponents(member.components),
+    }));
+    for (const member of members) {
       const key = identityKey(member);
       const c = prevGuild.readCharacter(key);
-      if (c) characters.set(key, c);
+      if (c) characters.set(key, { ...c, status: carriedState(c.status), components: carriedComponents(c.components) });
       const col = prevGuild.readCollection(key);
-      if (col) collections.set(key, col);
+      if (col) collections.set(key, { ...col, status: carriedState(col.status) });
     }
-    counts.carriedForward = prevGuild.roster.members.length;
+    const collectionsIndex = {
+      ...prevGuild.collectionsIndex,
+      characters: Object.fromEntries(Object.entries(prevGuild.collectionsIndex?.characters || {})
+        .map(([key, col]) => [key, { ...col, status: carriedState(col.status) }])),
+    };
+    const raids = {
+      ...prevGuild.raids,
+      members: (prevGuild.raids?.members || []).map(raid => ({ ...raid, status: carriedState(raid.status) })),
+    };
+    counts.carriedForward = members.length;
     return {
       status: 'carried_forward',
-      roster: { ...prevGuild.roster, carriedForwardAt: now },
-      characters, collections,
-      collectionsIndex: prevGuild.collectionsIndex || { characters: {} },
-      raids: prevGuild.raids || { members: [] },
+      roster: { ...prevGuild.roster, members, carriedForwardAt: now },
+      characters, collections, collectionsIndex, raids,
       fetchedAt: { ...prevFetchedAt },
       counts, errors: [result.error || 'ROSTER_FAILED'],
     };
@@ -209,7 +225,7 @@ function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
     const PIECES = {
       equipment: { fields: ['equipment'], has: d => Array.isArray(d.equipment) },
       statistics: { fields: ['stats'], has: d => !!d.stats },
-      media: { fields: ['avatarUrl', 'mainRawUrl'], has: d => d.avatarUrl !== undefined },
+      media: { fields: ['avatarUrl', 'mainRawUrl'], has: d => d.avatarUrl != null },
       achievements: { fields: ['lifeStats'], has: d => !!d.lifeStats },
     };
     let detail = m.detail;
@@ -243,9 +259,11 @@ function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
       counts.failed += 1;
       guildDegraded = true;
     }
-    const detailStatus = pieceStatus.profile === 'unavailable' ? 'unavailable'
-      : Object.values(pieceStatus).every(s => s === 'fresh') ? 'fresh'
-      : 'carried_forward';
+    const states = Object.values(pieceStatus);
+    let detailStatus = 'degraded';
+    if (pieceStatus.profile === 'unavailable') detailStatus = 'unavailable';
+    else if (states.every(s => s === 'fresh')) detailStatus = 'fresh';
+    else if (states.includes('carried_forward')) detailStatus = 'carried_forward';
 
     // --- collections ---
     // Previous data is reused/carried ONLY for members still eligible for

@@ -219,6 +219,7 @@ function writeLegacy(slug, merged, guildName, faction, catalogTiers) {
     memberRealm.set(summary.id, d.realm || realmName);
     legacyMembers.push({
       ...d,
+      realmSlug: summary.realmSlug,
       equipment: Array.isArray(d.equipment) ? d.equipment : [],
       stats: d.stats || {},
       lifeStats: d.lifeStats || {},
@@ -237,8 +238,9 @@ function writeLegacy(slug, merged, guildName, faction, catalogTiers) {
     members: merged.raids.members.map(r => ({ name: r.name, realm: memberRealm.get(r.id) || realmName, tiers: r.tiers })),
   });
   const legacyCollections = {};
-  for (const [, col] of merged.collections) {
-    legacyCollections[col.identity.name] = { pets: col.pets, mounts: col.mounts };
+  for (const member of merged.roster.members) {
+    const col = merged.collections.get(v2.identityKey(member));
+    if (col) legacyCollections[`${member.name}|${member.realmSlug}`] = { pets: col.pets, mounts: col.mounts };
   }
   writeJson(`collections-${slug}.json`, legacyCollections);
 }

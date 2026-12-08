@@ -1408,6 +1408,16 @@ async function ensureCollections() {
   } catch (_) {}
 }
 
+function collectionRealm(member) {
+  return member.realmSlug || (member.realm || 'onyxia').toLowerCase().replace(/'/g, '').replace(/\s+/g, '-');
+}
+
+function snapshotCollection(data, kind, name, realm) {
+  const key = `${name}|${realm}`;
+  // Earlier snapshots stored only the character name.
+  return data?.[key]?.[kind] ?? data?.[name]?.[kind];
+}
+
 // The character pickers list only owned characters the snapshot actually has
 // this collection for — a name in the list always loads — and are rebuilt
 // for each guild and each new snapshot, never left holding the last guild's.
@@ -1428,12 +1438,15 @@ async function buildCollectionCharSelect(kind, placeholder) {
   const previous = sel.value;
   const data = collectionsCache?.slug === currentGuildSlug ? collectionsCache.data : {};
   const members = allMembers
-    .filter(m => m.owner && data?.[m.name]?.[kind])
+    .filter(m => m.owner && snapshotCollection(data, kind, m.name, collectionRealm(m)))
     .sort((a, b) => a.owner.localeCompare(b.owner) || (b.averageIlvl || 0) - (a.averageIlvl || 0));
   sel.replaceChildren(new Option(members.length ? 'Select a character...' : 'No collection data in this snapshot', ''));
   for (const m of members) {
-    const text = `[${m.owner}] ${m.name} — L${m.level} ${m.spec || ''} ${m.className}`;
-    sel.appendChild(new Option(text, `${m.realm || 'onyxia'}|${m.name}`));
+    const realm = collectionRealm(m);
+    const sameName = members.some(other => other !== m && other.name === m.name);
+    const label = sameName ? `${m.name} (${m.realm || realm})` : m.name;
+    const text = `[${m.owner}] ${label} — L${m.level} ${m.spec || ''} ${m.className}`;
+    sel.appendChild(new Option(text, `${realm}|${m.name}`));
   }
   sel.dataset.builtFor = builtFor;
   if (previous && [...sel.options].some(o => o.value === previous)) {
@@ -1452,7 +1465,8 @@ function collectionPlaceholder(text) {
 
 async function loadCollection(kind, name, realm) {
   await ensureCollections();
-  const fromSnapshot = collectionsCache?.data?.[name]?.[kind];
+  const data = collectionsCache?.slug === currentGuildSlug ? collectionsCache.data : null;
+  const fromSnapshot = snapshotCollection(data, kind, name, realm);
   if (fromSnapshot) return fromSnapshot;
   if (!API_BASE) throw new Error(`${kind} missing from snapshot`);
   const res = await fetch(`${API_BASE}/api/character/${encodeURIComponent(realm)}/${encodeURIComponent(name)}/${kind}`);

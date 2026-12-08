@@ -268,3 +268,31 @@ test('global limiter bounds concurrency and token refresh is locked to one reque
     assert.equal(m.requests, 21, '20 API calls + 1 token request');
   } finally { oauth.close(); api.close(); }
 });
+
+for (const { endpoint, timeout, deadline } of [
+  { endpoint: 'resource', timeout: '150', deadline: '3000' },
+  { endpoint: 'OAuth', timeout: '3000', deadline: '150' },
+]) {
+  test(endpoint + ' timeout covers a JSON response stalled after headers', async t => {
+    let partialResponses = 0;
+    function stallAfterHeaders(_req, res) {
+      partialResponses += 1;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{');
+      const timer = setTimeout(() => res.end('}'), 700);
+      res.once('close', () => clearTimeout(timer));
+    }
+    const oauth = await listen(endpoint === 'OAuth' ? stallAfterHeaders : (_req, res) => okJson(res, TOKEN_OK));
+    t.after(() => oauth.close());
+    const api = await listen(stallAfterHeaders);
+    t.after(() => api.close());
+    const { stdout } = await runClient(endpoint === 'OAuth' ? 'return await blizzard.getToken();' : "return await blizzard.bnet('/slow-body');", {
+      BLIZZARD_OAUTH_URL: 'http://127.0.0.1:' + oauth.address().port + '/token',
+      BLIZZARD_API_BASE: 'http://127.0.0.1:' + api.address().port,
+      BLIZZARD_TIMEOUT_MS: timeout,
+      BLIZZARD_DEADLINE_MS: deadline,
+    });
+    assert.ok(partialResponses > 0, 'at least one response began');
+    assert.match(stdout, /^ERR:.*"code":"ETIMEDOUT"/);
+  });
+}
