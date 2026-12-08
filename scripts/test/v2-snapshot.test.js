@@ -110,6 +110,7 @@ test('equipment outage carries the component forward instead of publishing empty
 
     const char = readV2(outDir, `characters/deaths-edge/${DECILLIN}.json`);
     assert.ok(char.detail.equipment.length >= 3, 'previous equipment carried forward, never emptied');
+    assert.equal(char.status, 'carried_forward');
 
     // Legacy layer benefits too: Decillin keeps non-empty equipment.
     const legacy = JSON.parse(fs.readFileSync(path.join(outDir, 'guild-deaths-edge.json'), 'utf8'));
@@ -139,7 +140,22 @@ test('roster failure carries the whole guild forward while the other guild stays
     assert.equal(manifest.guilds['riot-act'].status, 'fresh');
     const after = readV2(outDir, 'guilds/deaths-edge.json');
     assert.deepEqual(after.members.map(m => m.id).sort(), before.members.map(m => m.id).sort());
-    assert.ok(fs.existsSync(path.join(outDir, 'v2', 'characters/deaths-edge', `${DECILLIN}.json`)));
+    const carried = state => state === 'fresh' ? 'carried_forward' : state;
+    for (const [i, member] of after.members.entries()) {
+      const original = before.members[i];
+      for (const [component, state] of Object.entries(original.components)) {
+        assert.equal(member.components[component], carried(state), member.name + ': ' + component);
+      }
+    }
+    const char = readV2(outDir, 'characters/deaths-edge/' + DECILLIN + '.json');
+    assert.equal(char.status, 'carried_forward');
+    assert.equal(char.components.profile, 'carried_forward');
+    assert.equal(char.components.equipment, 'carried_forward');
+    const collections = readV2(outDir, 'collections/deaths-edge/index.json');
+    assert.equal(collections.characters[DECILLIN].status, 'carried_forward');
+    assert.equal(readV2(outDir, 'collections/deaths-edge/' + DECILLIN + '.json').status, 'carried_forward');
+    const raids = readV2(outDir, 'raids/deaths-edge.json');
+    assert.equal(raids.members.find(m => m.name === 'Decillin').status, 'carried_forward');
   } finally { fs.rmSync(outDir, { recursive: true, force: true }); }
 });
 
@@ -220,6 +236,8 @@ test('an unavailable piece with no previous data publishes null, never fabricate
     const decillin = roster.members.find(m => m.name === 'Decillin');
     assert.equal(decillin.components.equipment, 'unavailable');
     assert.equal(decillin.equipmentSummary, null, 'no gear summary fabricated from nothing');
+    assert.equal(char.status, 'degraded');
+    assert.equal(decillin.components.details, 'degraded');
   } finally {
     oauth.server.close(); api.server.close();
     fs.rmSync(outDir, { recursive: true, force: true });
@@ -271,4 +289,71 @@ test('a corrupt previous snapshot is distrusted, and a fresh build still succeed
     assert.ok(r.stdout.includes('No valid previous V2 snapshot'), 'corrupt prev must be distrusted');
     assert.deepEqual(validateV2Dir(path.join(outDir, 'v2')), []);
   } finally { fs.rmSync(outDir, { recursive: true, force: true }); }
+});
+
+test('v2 validation lists null and missing-identity character files as errors', async t => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-invalid-char-'));
+  t.after(() => fs.rmSync(outDir, { recursive: true, force: true }));
+  await freshRun(outDir);
+  const v2Dir = path.join(outDir, 'v2');
+  const rel = 'characters/deaths-edge/' + DECILLIN + '.json';
+  const original = readV2(outDir, rel);
+  const { identity, ...withoutIdentity } = original;
+  const invalid = [[rel, null], ['characters/deaths-edge/us-onyxia-0.json', withoutIdentity]];
+  for (const [file, value] of invalid) {
+    fs.writeFileSync(path.join(v2Dir, file), JSON.stringify(value));
+  }
+  const problems = validateV2Dir(v2Dir);
+  for (const [file] of invalid) assert.ok(problems.includes(file + ': identity.id missing'));
+  assert.ok(problems.includes(rel + ': detail.equipment must be an array or null'));
+});
+
+test('a media outage carries forward a saved main render without an avatar', async t => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-main-render-'));
+  t.after(() => fs.rmSync(outDir, { recursive: true, force: true }));
+  const oauth = await startFakeOauth();
+  t.after(() => oauth.server.close());
+  const mediaPath = '/profile/wow/character/onyxia/decillin/character-media';
+  const mainRawUrl = 'https://example.test/decillin-main.png';
+  const overrides = {
+    [mediaPath]: { status: 200, body: { assets: [{ key: 'main-raw', value: mainRawUrl }] } },
+  };
+  const api = await startFixtureApi({ overrides });
+  t.after(() => api.server.close());
+  const rel = 'characters/deaths-edge/' + DECILLIN + '.json';
+
+  const fresh = await runSnapshot(outDir, api, oauth);
+  assert.equal(fresh.code, 0, fresh.stderr);
+  const saved = readV2(outDir, rel);
+  assert.equal(saved.detail.avatarUrl, null);
+  assert.equal(saved.detail.mainRawUrl, mainRawUrl);
+  assert.equal(saved.components.media, 'fresh');
+
+  overrides[mediaPath] = { status: 500 };
+  const degraded = await runSnapshot(outDir, api, oauth);
+  assert.equal(degraded.code, 0, degraded.stderr);
+  const carried = readV2(outDir, rel);
+  assert.equal(carried.detail.avatarUrl, null);
+  assert.equal(carried.detail.mainRawUrl, mainRawUrl);
+  assert.equal(carried.components.media, 'carried_forward');
+});
+
+test('a second media outage keeps previously empty media unavailable', async t => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-null-avatar-'));
+  t.after(() => fs.rmSync(outDir, { recursive: true, force: true }));
+  const oauth = await startFakeOauth();
+  t.after(() => oauth.server.close());
+  const api = await startFixtureApi({
+    overrides: { '/profile/wow/character/onyxia/decillin/character-media': { status: 500 } },
+  });
+  t.after(() => api.server.close());
+  const rel = 'characters/deaths-edge/' + DECILLIN + '.json';
+  for (let run = 0; run < 2; run++) {
+    const result = await runSnapshot(outDir, api, oauth);
+    assert.equal(result.code, 0, result.stderr);
+    const char = readV2(outDir, rel);
+    assert.equal(char.detail.avatarUrl, null);
+    assert.equal(char.detail.mainRawUrl, null);
+    assert.equal(char.components.media, 'unavailable', 'media status on run ' + (run + 1));
+  }
 });

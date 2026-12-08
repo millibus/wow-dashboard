@@ -129,7 +129,12 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    if (res.ok) return { res, data: await res.json() };
+    // Error handling only needs the status and headers. Release the unread body
+    // without making retries or reauthentication wait on it.
+    res.body?.cancel().catch(() => {});
+    return { res };
   } finally {
     clearTimeout(timer);
   }
@@ -158,17 +163,16 @@ async function request(method, url, buildOptions, { onUnauthorized } = {}) {
     try {
       // Never let a single attempt run past the overall deadline.
       const attemptTimeout = Math.min(c.timeoutMs, Math.max(deadline - Date.now(), 1));
-      res = await fetchWithTimeout(url, options, attemptTimeout);
+      const response = await fetchWithTimeout(url, options, attemptTimeout);
+      if (response.res.ok) return response.data;
+      res = response.res;
     } catch (err) {
       lastErr = wrapNetworkError(err, method, url);
       res = null;
     }
 
     if (res) {
-      if (res.ok) {
-        try { return await res.json(); }
-        catch (err) { lastErr = wrapNetworkError(err, method, url); }
-      } else if (res.status === 401 && onUnauthorized && !reauthed) {
+      if (res.status === 401 && onUnauthorized && !reauthed) {
         reauthed = true;
         if (await onUnauthorized()) continue; // one immediate retry with a fresh token
         metrics.failures += 1;

@@ -87,7 +87,7 @@ test.describe('collections pickers', () => {
     await page.route('**/data/collections-deaths-edge.json*', async route => {
       const res = await route.fetch();
       const data = JSON.parse(await res.text());
-      delete data['Revän'].pets;
+      delete data['Revän|onyxia'].pets;
       await route.fulfill({ response: res, body: JSON.stringify(data) });
     });
     await page.goto('/v1/?tab=pets');
@@ -104,6 +104,46 @@ test.describe('collections pickers', () => {
     // empty, yet both characters have mounts.
     await page.goto('/v1/?tab=mounts');
     await expect(page.locator('#mounts-char-select option')).toHaveCount(3);
+  });
+
+  test('same-name characters load distinct collections using their own realms', async ({ page }) => {
+    await page.route('**/data/guild-deaths-edge.json*', async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      const original = data.members.find(m => m.name === 'Decillin');
+      data.members.push({ ...original, realm: 'Area 52', realmSlug: 'area-52' });
+      await route.fulfill({ response, json: data });
+    });
+    await page.route('**/data/collections-deaths-edge.json*', route => route.fulfill({ json: {
+      'Decillin|onyxia': { mounts: { total: 1, mounts: [{ name: 'Onyxia Mount', isUsable: true }] } },
+      'Decillin|area-52': { mounts: { total: 1, mounts: [{ name: 'Area 52 Mount', isUsable: true }] } },
+    } }));
+    await page.goto('/v1/?tab=mounts');
+    const picker = page.locator('#mounts-char-select');
+    await expect(picker.locator('option')).toHaveCount(3);
+    await expect(picker.locator('option').nth(1)).toContainText('Decillin (Onyxia)');
+    await expect(picker.locator('option').nth(2)).toContainText('Decillin (Area 52)');
+    await picker.selectOption('onyxia|Decillin');
+    await expect(page.locator('#mounts-grid')).toContainText('Onyxia Mount');
+    await picker.selectOption('area-52|Decillin');
+    await expect(page.locator('#mounts-grid')).toContainText('Area 52 Mount');
+  });
+
+  test('name-only collections from an older snapshot still load', async ({ page }) => {
+    await page.route('**/data/guild-deaths-edge.json*', async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      for (const member of data.members) delete member.realmSlug;
+      await route.fulfill({ response, json: data });
+    });
+    await page.route('**/data/collections-deaths-edge.json*', route => route.fulfill({ json: {
+      Decillin: { mounts: { total: 1, mounts: [{ name: 'Legacy Mount', isUsable: true }] } },
+    } }));
+    await page.goto('/v1/?tab=mounts');
+    const picker = page.locator('#mounts-char-select');
+    await expect(picker.locator('option')).toHaveCount(2);
+    await picker.selectOption({ index: 1 });
+    await expect(page.locator('#mounts-grid')).toContainText('Legacy Mount');
   });
 
   test('switching guild rebuilds the picker for the new guild', async ({ page }) => {
