@@ -641,7 +641,7 @@ function scanShellLine(line, lineNo, queue, findings, file, headerOk) {
     const inCode = stack.length === 0 || stack[stack.length - 1] === 'cmd';
     if (c === '#' && inCode && line[i - 1] !== '$') {
       const text = line.slice(i + 1);
-      if (!isAllowed(text, headerOk)) {
+      if (!isAllowed(text, headerOk && !sawCode)) {
         findings.push({ file, line: lineNo, column: i + 1, message: FIX });
       }
       return sawCode;

@@ -85,6 +85,9 @@ test('a license line after code is still flagged', () => {
   const sh = scanSource('a.sh', 'echo ok\n# Copyright 2026\n');
   assert.equal(sh.length, 1);
   assert.equal(sh[0].line, 2);
+  const sameLine = scanSource('a.sh', 'echo ok # Copyright 2026\n');
+  assert.equal(sameLine.length, 1);
+  assert.equal(sameLine[0].line, 1);
 });
 
 test('shell # and << that are syntax do not hide a later comment', () => {
