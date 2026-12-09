@@ -1,9 +1,3 @@
-// Collections view: pets and mounts for one selected character.
-//
-// The index (small, per guild) drives the picker and the totals, and only the
-// SELECTED character's collection file is fetched — then cached in the store
-// for the session.
-
 import { el, clear } from '../dom.js';
 import { fetchSnapshotFile } from '../api.js';
 import { num } from './parts.js';
@@ -64,18 +58,15 @@ export function renderCollectionFilters(container, state, actions) {
     el('span', { class: 'filter-group-label', 'aria-hidden': 'true', text: state.collectionKind === 'pets' ? 'Rarity' : 'Only' }), pills));
 }
 
-// Loads the selected character's collection file, caching it in the store.
 export async function ensureCollection(state, setState) {
   const key = state.collectionKey;
   if (!key || state.collections?.[key] !== undefined) return;
-  setState({ collections: { ...(state.collections || {}), [key]: null } }); // loading
-  // `state` is the live store object: capture what this request is for, and
-  // drop the answer if the guild or snapshot moved on while it was in flight.
+  setState({ collections: { ...(state.collections || {}), [key]: null } });
   const { manifest, guild } = state;
   let file = 'error';
   try {
     file = await fetchSnapshotFile(manifest, `collections/${guild}/${key}.json`);
-  } catch (_) { /* keep the sentinel */ }
+  } catch (_) { }
   if (state.manifest !== manifest || state.guild !== guild) return;
   const current = state.collections || {};
   setState({ collections: { ...current, [key]: file } });
@@ -89,8 +80,6 @@ function empty(title, hint) {
 
 export function renderCollections(container, state) {
   clear(container);
-  // A null index means the fetch is still in flight — saying "nothing was
-  // published" before it lands would report a data gap that does not exist.
   if (!state.collectionsIndex || state.collectionsIndex.slug !== state.guild) {
     container.append(empty('Loading collections…'));
     return;
@@ -119,7 +108,6 @@ export function renderCollections(container, state) {
   const kind = state.collectionKind;
   const bucket = file[kind];
   if (!bucket || !Array.isArray(bucket[kind])) {
-    // The file is there but this list is not: unknown, never "0 pets".
     container.append(empty(`${entry?.name ? `${entry.name}’s` : 'These'} ${kind} are not in this snapshot.`,
       'The armory did not report them this time. Unknown, not zero.'));
     return;

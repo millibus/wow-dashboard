@@ -1,23 +1,4 @@
 'use strict';
-// Transactional V2 snapshot layer.
-//
-// Consumes per-guild fetch results (produced by scripts/build-snapshot.js in a
-// single Blizzard pass), merges them against the previous published V2 snapshot
-// (component-level carry-forward), builds the whole tree in a STAGING
-// directory, and publishes it atomically. Every required component ends up in
-// exactly one of three states: fresh | carried_forward | unavailable.
-//
-// Roster rules:
-// - A fresh roster response is authoritative for membership: characters no
-//   longer on it are removed (their files are simply not staged).
-// - If the roster request failed, the ENTIRE previous guild is carried forward.
-// - A new member whose detail fetches failed gets a basic roster summary with
-//   details marked unavailable — never fabricated zeros.
-// - The previous snapshot is validated before being trusted as last-known-good.
-//
-// Sanity guards (bypass only via the workflow_dispatch sanity override, which
-// never bypasses schema validation): minimum member floor and a max-shrink
-// guard vs the previous published roster.
 
 const fs = require('fs');
 const path = require('path');
@@ -25,15 +6,11 @@ const crypto = require('crypto');
 const { canonicalStringify, contentEquals } = require('./canonical');
 
 const SCHEMA_VERSION = 2;
-// Region comes from the central config (identity keys, filenames, and the
-// manifest all carry it); fallback keeps the module usable standalone.
 const REGION = (() => {
   try { return require('./config').loadConfig().region || 'us'; }
   catch (_) { return 'us'; }
 })();
 const EXPECTED_REFRESH_MINUTES = 60;
-// Fallback only — config/dashboard-config.json `limits` is authoritative and
-// is passed in via mergeGuild opts.
 const LIMITS = { minMembers: 2, maxShrinkPercent: 40 };
 
 function identityKey(m) { return `${REGION}-${m.realmSlug}-${m.id}`; }
@@ -59,13 +36,8 @@ function resolveOwner(ownerCfg, member) {
   return ownerCfg.byName.get(member.name.toLowerCase()) || null;
 }
 
-// Load and structurally sanity-check the previous published snapshot; an
-// unreadable or inconsistent one is treated as absent, never trusted.
 function loadPrevSnapshot(v2Root) {
   try {
-    // Full validation — including manifest hash checks — before trusting
-    // anything as last-known-good: a corrupted-but-parsable file must never be
-    // carried forward and re-hashed into a valid-looking snapshot.
     const { validateV2Dir } = require('../validate-snapshot-v2');
     if (!fs.existsSync(v2Root) || validateV2Dir(v2Root).length > 0) return null;
 
@@ -77,11 +49,9 @@ function loadPrevSnapshot(v2Root) {
     };
     const guilds = {};
     for (const [slug, g] of Object.entries(manifest.guilds)) {
-      // A guild published as unavailable legitimately has no files — skip it
-      // rather than distrusting every OTHER guild's last-known-good data.
       if (g.status === 'unavailable') continue;
       const roster = readJson(`guilds/${slug}.json`);
-      if (!roster || !Array.isArray(roster.members)) return null; // inconsistent → distrust everything
+      if (!roster || !Array.isArray(roster.members)) return null;
       guilds[slug] = {
         meta: g,
         roster,
@@ -117,8 +87,6 @@ function summarizeMember(m, detail, owner) {
     faction: detail?.faction || null,
     ilvl: detail?.averageIlvl ?? null,
     lastLogin: detail?.lastLogin ?? null,
-    // null, not 0, when unknown — an unavailable member must never look like
-    // one with zero achievement points.
     achievementPoints: detail?.achievementPoints ?? null,
     avatarUrl: detail?.avatarUrl ?? null,
     owner,
@@ -138,9 +106,6 @@ function carriedComponents(components) {
   return Object.fromEntries(Object.entries(components || {}).map(([name, state]) => [name, carriedState(state)]));
 }
 
-// Merge one guild's fetch result with the previous snapshot.
-// Returns { status, roster, characters: Map<key, detailFile>, collections:
-//           Map<key, file>, collectionsIndex, raids, counts, errors }
 function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
   const now = new Date().toISOString();
   const limits = opts.limits || LIMITS;
@@ -149,7 +114,6 @@ function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
   const counts = { attempted: 0, succeeded: 0, failed: 0, carriedForward: 0, reusedWithinCadence: 0 };
   const errors = [];
 
-  // Roster failed entirely → carry the whole previous guild forward.
   if (result.status === 'roster_failed') {
     if (!prevGuild) {
       return { status: 'unavailable', errors: [result.error || 'ROSTER_FAILED'], counts };
@@ -185,7 +149,6 @@ function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
     };
   }
 
-  // Sanity guards against a catastrophically shrunken fresh roster.
   const freshCount = result.members.length;
   const prevCount = prevGuild ? prevGuild.roster.members.length : null;
   const floorBroken = freshCount < limits.minMembers;
@@ -204,7 +167,7 @@ function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
 
   const roster = {
     guild: result.guildName, slug, faction: result.faction, region: REGION,
-    realm: result.realmName || null, // display name of the guild's home realm
+    realm: result.realmName || null,
     updatedAt: now, members: [],
   };
   const characters = new Map();
@@ -219,9 +182,6 @@ function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
     const owner = resolveOwner(ownerCfg, m);
     const prevChar = prevGuild ? prevGuild.readCharacter(key) : null;
 
-    // --- character detail: each PIECE ends up fresh | carried_forward |
-    // unavailable. An unavailable piece with nothing to carry becomes null in
-    // the published detail — never a fabricated empty array or zeroed object.
     const PIECES = {
       equipment: { fields: ['equipment'], has: d => Array.isArray(d.equipment) },
       statistics: { fields: ['stats'], has: d => !!d.stats },
@@ -265,12 +225,6 @@ function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
     else if (states.every(s => s === 'fresh')) detailStatus = 'fresh';
     else if (states.includes('carried_forward')) detailStatus = 'carried_forward';
 
-    // --- collections ---
-    // Previous data is reused/carried ONLY for members still eligible for
-    // expensive fetches: a character removed from tracking must drop to
-    // not_tracked, not republish stale data as carried_forward forever.
-    // Eligible + not attempted + within cadence → deliberate reuse (fresh);
-    // attempted-and-failed → carry forward (degraded).
     let col = m.collections;
     let colStatus = col ? 'fresh' : 'unavailable';
     if (!col && prevGuild && m.expensiveEligible) {
@@ -283,7 +237,6 @@ function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
     }
     if (!col && m.collectionsAttempted) guildDegraded = true;
 
-    // --- raids (same eligibility rule) ---
     let raid = m.raid && !m.raid.error ? m.raid : null;
     let raidStatus = raid ? 'fresh' : 'unavailable';
     if (!raid && prevGuild?.raids && m.expensiveEligible) {
@@ -327,16 +280,12 @@ function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
     if (raid) raids.members.push({ id: m.id, name: m.name, status: raidStatus, tiers: raid.tiers || [] });
   }
 
-  // Stable ordering: Blizzard's roster order is not guaranteed run-to-run,
-  // and order churn would defeat the unchanged-bytes reuse above.
   roster.members.sort((a, b) => a.id - b.id);
   raids.members.sort((a, b) => a.id - b.id);
 
   return {
     status: guildDegraded ? 'degraded' : 'fresh',
     roster, characters, collections, collectionsIndex, raids,
-    // Per-component fetch times drive the cadence policy on the next run: a
-    // within-cadence reuse keeps the previous timestamp, a real fetch stamps now.
     fetchedAt: {
       roster: now,
       raids: reuse.raids ? (prevFetchedAt.raids || now) : now,
@@ -346,7 +295,6 @@ function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
   };
 }
 
-// Build the staging tree and return { stagingDir, manifest }.
 function buildStaging(outRoot, guildOutputs) {
   const stagingDir = path.join(outRoot, `v2.staging-${process.pid}`);
   const prevRoot = path.join(outRoot, 'v2');
@@ -354,10 +302,6 @@ function buildStaging(outRoot, guildOutputs) {
   fs.mkdirSync(stagingDir, { recursive: true });
 
   const files = {};
-  // Canonical serialization plus churn elimination: when a file's content is
-  // unchanged (ignoring volatile timestamps), the PREVIOUS bytes are staged
-  // verbatim — identical hash, no git diff, and timestamps like
-  // sourceUpdatedAt keep meaning "when this data last actually changed".
   const writeFile = (rel, data) => {
     const full = path.join(stagingDir, rel);
     fs.mkdirSync(path.dirname(full), { recursive: true });
@@ -365,7 +309,7 @@ function buildStaging(outRoot, guildOutputs) {
     try {
       const prevBuf = fs.readFileSync(path.join(prevRoot, rel));
       if (contentEquals(JSON.parse(prevBuf.toString('utf8')), data)) buf = prevBuf;
-    } catch (_) { /* no previous file — write fresh */ }
+    } catch (_) { }
     fs.writeFileSync(full, buf);
     files[rel] = { sha256: sha256(buf), bytes: buf.length };
   };
@@ -378,9 +322,6 @@ function buildStaging(outRoot, guildOutputs) {
       continue;
     }
     writeFile(`guilds/${slug}.json`, g.roster);
-    // The staged roster may be the REUSED previous bytes — read the timestamp
-    // back from what was actually staged so sourceUpdatedAt keeps meaning
-    // "when the roster data last changed", not "last run".
     const stagedRoster = JSON.parse(fs.readFileSync(path.join(stagingDir, `guilds/${slug}.json`), 'utf8'));
     writeFile(`raids/${slug}.json`, g.raids);
     writeFile(`collections/${slug}/index.json`, g.collectionsIndex);
@@ -419,8 +360,6 @@ function buildStaging(outRoot, guildOutputs) {
     expectedRefreshMinutes: EXPECTED_REFRESH_MINUTES,
     region: REGION,
     warnings: guildOutputs.warnings || [],
-    // Projection of config the frontend needs — the UI reads this, never its
-    // own hardcoded constants.
     config: guildOutputs.uiConfig || null,
     catalog: guildOutputs.catalog ? {
       status: guildOutputs.catalog.status,
@@ -436,7 +375,6 @@ function buildStaging(outRoot, guildOutputs) {
   return { stagingDir, manifest };
 }
 
-// Atomically replace outRoot/v2 with the staging tree.
 function publishStaging(outRoot, stagingDir) {
   const v2Root = path.join(outRoot, 'v2');
   const old = path.join(outRoot, `v2.old-${process.pid}`);

@@ -1,10 +1,4 @@
 'use strict';
-// End-to-end: run the real build-snapshot.js against the synthetic fixture API,
-// writing into a temp dir, then validate the output with the real validator.
-// Exercises URL-encoded character names (apostrophe, non-ASCII), the level
-// filter, raid tier matching, and the validation gate.
-//
-// Run with: node --test scripts/test/
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

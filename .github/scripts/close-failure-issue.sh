@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Close the open pipeline-failure incident issue after a successful refresh.
-# Env: GH_TOKEN, GH_REPO, RUN_URL
 set -euo pipefail
 
 LABEL="pipeline-failure"

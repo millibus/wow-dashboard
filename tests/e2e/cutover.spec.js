@@ -1,6 +1,4 @@
 'use strict';
-// The V2 dashboard is the site root; V1 lives on at /v1/, and the old /v2/
-// address forwards to the root so existing links and bookmarks keep working.
 
 const { test, expect } = require('@playwright/test');
 

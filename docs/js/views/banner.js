@@ -1,7 +1,3 @@
-// Freshness pill (header) + stale banner. The pill reflects the pipeline's
-// publish age; the banner adds degraded/carried-forward context for the
-// active guild so old data is never silently presented as current.
-
 import { el, clear } from '../dom.js';
 import { freshness, relAge } from '../api.js';
 
@@ -52,8 +48,6 @@ export function renderStaleBanner(container, manifest, guildSlug) {
     const age = Number.isFinite(src) ? relAge(Math.max(0, Date.now() - src)) : 'an earlier run';
     messages.push(`Showing this guild's last good data (from ${age}).`);
   } else if (guild?.status === 'degraded') {
-    // Degraded but roster-fresh: per-character component badges tell the
-    // story; no banner needed.
   }
   if (manifest.overallStatus === 'failed') {
     level = 'alert';

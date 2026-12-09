@@ -1,8 +1,3 @@
-// DOM construction layer. ALL dynamic data flows through textContent,
-// setAttribute, or dataset — never innerHTML / insertAdjacentHTML. This is the
-// only module that builds elements; keeping the rule here keeps it everywhere.
-
-// el('div', { class: 'x', text: name, dataset: {...}, onclick: fn }, ...children)
 export function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -22,19 +17,15 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 
-// URLs originating from API data are only ever assigned if they parse as
-// http(s) or are relative — a hostile `javascript:` value becomes a no-op.
 function setSafeUrl(node, attr, value) {
   try {
     const url = new URL(value, document.baseURI);
     if (url.protocol === 'https:' || url.protocol === 'http:') node.setAttribute(attr, url.href);
-  } catch (_) { /* unparsable — drop it */ }
+  } catch (_) { }
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-// Static icon builder: `paths` are hardcoded literals from our own modules,
-// never API data.
 export function icon(paths, { size = 16, viewBox = '0 0 24 24' } = {}) {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('width', size);

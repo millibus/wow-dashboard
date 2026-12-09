@@ -1,13 +1,3 @@
-// Raids view: one tier at a time. With kills on record it is a boss-kill
-// matrix (raiders × bosses) under per-difficulty progress; with none — which
-// is the guild's real state most of the time — it is the raid's encounter
-// list, standing ready, rather than a grid of dashes.
-//
-// The tier list and boss columns come from the DISCOVERED catalog
-// (raid-catalog.json), not from hardcoded IDs. When a member has no kill
-// record for a boss the cell reads "—": absence of a kill record is not the
-// same as a zero.
-
 import { el, clear } from '../dom.js';
 import { DIFFICULTIES } from '../config.js';
 import { classDot, plural } from './parts.js';
@@ -17,7 +7,6 @@ function tiersOf(catalog) {
   return Array.isArray(catalog?.tiers) ? catalog.tiers : [];
 }
 
-// kills[difficulty] per boss, keyed by boss id, for one member.
 function killsByBoss(memberRaid, tierId) {
   const tier = (memberRaid?.tiers || []).find(t => t.id === tierId);
   const map = new Map();
@@ -76,9 +65,6 @@ export function renderRaids(container, state, onOpen) {
 
   const tier = tiers.find(t => t.id === state.tierId) || tiers[0];
   const bosses = tier.bosses || [];
-  // Join on the stable Blizzard character id, never the display name: two
-  // characters in one guild can share a name across realms, and a name join
-  // would give one of them the other's class and detail link.
   const rosterById = new Map((state.roster?.members || []).map(m => [m.id, m]));
   const raiders = (state.raids.members || [])
     .map(r => ({ raid: r, member: rosterById.get(r.id), kills: killsByBoss(r, tier.id) }))
@@ -180,8 +166,6 @@ function renderTierHeader(tier, bosses, raiders, cleared, expansionName) {
   return head;
 }
 
-// No kills at any difficulty: show the raid itself — its bosses in order —
-// instead of an empty grid.
 function renderUnopened(tier, bosses, raiders) {
   const box = el('div', { class: 'unopened' });
   box.append(

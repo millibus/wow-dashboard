@@ -1,32 +1,9 @@
 'use strict';
-// Shared Blizzard API client — native fetch, no axios.
-// Used by scripts/build-snapshot.js (hourly GitHub Actions), scripts/capture-fixtures.js,
-// and api/server.js (legacy VPS proxy, until retired). Keep framework-free.
-//
-// Transport policy:
-// - 15s per-request timeout (AbortController) and a 60s overall deadline per call.
-// - Global concurrency limiter — character fetches fan out several parallel
-//   requests each, so batching alone cannot bound Blizzard-side pressure.
-// - One shared in-flight token promise (no token-refresh stampedes).
-// - Token endpoint 401/403 → fatal AUTH_BAD_CREDENTIALS, never retried.
-// - Resource 401 → invalidate token, re-auth, retry once.
-// - 404 / other 4xx → no retry. Timeout, network reset, 408, 429, 500/502/503/504
-//   → bounded exponential backoff with jitter; Retry-After honored (seconds or
-//   HTTP-date), capped.
-// - Errors are wrapped into a safe axios-compatible shape ({response:{status},
-//   config:{method,url}}) so scripts/lib/safe-error.js classifies them; nothing
-//   here may log or throw raw fetch internals with headers attached.
-//
-// Env overrides exist for tests only — production sets none of them:
-//   BLIZZARD_API_BASE, BLIZZARD_OAUTH_URL, BLIZZARD_TIMEOUT_MS,
-//   BLIZZARD_RETRY_BASE_MS, BLIZZARD_DEADLINE_MS, BLIZZARD_MAX_CONCURRENT
 
 function intEnv(name, dflt) {
   const v = parseInt(process.env[name], 10);
   return Number.isFinite(v) && v > 0 ? v : dflt;
 }
-// Region is config-driven (config/dashboard-config.json → setRegion at build
-// start); BLIZZARD_REGION is a test seam. Everything regional derives from it.
 let regionValue = process.env.BLIZZARD_REGION || 'us';
 function setRegion(r) { if (r) regionValue = r; }
 function region() { return regionValue; }
@@ -43,9 +20,7 @@ const cfg = () => ({
   retryAfterCapMs: 30000,
 });
 
-// --- Safe error shapes -------------------------------------------------------
 
-// axios-compatible shape so safe-error.js extracts status/method/pathname.
 class HttpError extends Error {
   constructor(status, method, url) {
     super(`HTTP ${status}`);
@@ -66,9 +41,6 @@ class AuthBadCredentialsError extends Error {
 }
 
 function wrapNetworkError(err, method, url) {
-  // fetch failures nest the useful code in err.cause; surface a clean error
-  // that never carries headers/bodies.
-  // Only string codes are meaningful (DOMException carries a numeric legacy code).
   const cand = [err?.cause?.code, err?.code].find(c => typeof c === 'string');
   const code = cand || ((err?.name === 'AbortError' || err?.name === 'TimeoutError') ? 'ETIMEDOUT' : undefined);
   const out = new Error(code ? `request failed (${code})` : 'request failed');
@@ -77,7 +49,6 @@ function wrapNetworkError(err, method, url) {
   return out;
 }
 
-// --- Metrics -----------------------------------------------------------------
 
 const metrics = { requests: 0, retries: 0, rateLimited: 0, failures: 0, maxConcurrent: 0 };
 function getMetrics() { return { ...metrics }; }
@@ -86,7 +57,6 @@ function formatMetrics() {
          `failures=${metrics.failures} maxConcurrency=${metrics.maxConcurrent}`;
 }
 
-// --- Global concurrency limiter ---------------------------------------------
 
 let active = 0;
 const waiters = [];
@@ -105,7 +75,6 @@ async function withSlot(fn) {
   }
 }
 
-// --- Retry helpers -----------------------------------------------------------
 
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 
@@ -140,8 +109,6 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   }
 }
 
-// Core request loop. `onUnauthorized` (optional) is called once on a 401 to
-// refresh credentials; returning true retries the request once.
 async function request(method, url, buildOptions, { onUnauthorized } = {}) {
   const c = cfg();
   const deadline = Date.now() + c.deadlineMs;
@@ -150,10 +117,6 @@ async function request(method, url, buildOptions, { onUnauthorized } = {}) {
   let lastErr;
 
   while (true) {
-    // buildOptions() failures (e.g. getToken() throwing AUTH_BAD_CREDENTIALS)
-    // are NOT transport errors: they propagate untouched and are never
-    // retried or re-wrapped, or a fatal credential failure would be
-    // reclassified as a network blip and hammered.
     let options;
     try { options = await buildOptions(); }
     catch (err) { metrics.failures += 1; throw err; }
@@ -161,7 +124,6 @@ async function request(method, url, buildOptions, { onUnauthorized } = {}) {
     metrics.requests += 1;
     let res;
     try {
-      // Never let a single attempt run past the overall deadline.
       const attemptTimeout = Math.min(c.timeoutMs, Math.max(deadline - Date.now(), 1));
       const response = await fetchWithTimeout(url, options, attemptTimeout);
       if (response.res.ok) return response.data;
@@ -174,7 +136,7 @@ async function request(method, url, buildOptions, { onUnauthorized } = {}) {
     if (res) {
       if (res.status === 401 && onUnauthorized && !reauthed) {
         reauthed = true;
-        if (await onUnauthorized()) continue; // one immediate retry with a fresh token
+        if (await onUnauthorized()) continue;
         metrics.failures += 1;
         throw new HttpError(res.status, method, url);
       } else if (RETRYABLE_STATUS.has(res.status)) {
@@ -182,7 +144,6 @@ async function request(method, url, buildOptions, { onUnauthorized } = {}) {
         lastErr = new HttpError(res.status, method, url);
         const retryAfter = parseRetryAfter(res.headers.get('retry-after'), c.retryAfterCapMs);
         const wait = Math.max(retryAfter ?? 0, backoffDelay(attempt, c.retryBaseMs));
-        // Retry only if the wait AND another attempt still fit inside the deadline.
         if (attempt < c.maxRetries && Date.now() + wait < deadline) {
           metrics.retries += 1;
           await sleep(wait);
@@ -192,13 +153,11 @@ async function request(method, url, buildOptions, { onUnauthorized } = {}) {
         metrics.failures += 1;
         throw lastErr;
       } else {
-        // Non-retryable HTTP error (404 and other 4xx).
         metrics.failures += 1;
         throw new HttpError(res.status, method, url);
       }
     }
 
-    // Network failure / timeout / body-parse failure path.
     const netWait = backoffDelay(attempt, c.retryBaseMs);
     if (lastErr && attempt < c.maxRetries && Date.now() + netWait < deadline) {
       metrics.retries += 1;
@@ -211,7 +170,6 @@ async function request(method, url, buildOptions, { onUnauthorized } = {}) {
   }
 }
 
-// --- OAuth -------------------------------------------------------------------
 
 let tokenData = null;
 let tokenPromise = null;
@@ -239,8 +197,6 @@ async function fetchToken() {
     },
     body: 'grant_type=client_credentials',
   }), {
-    // A 401 on the token endpoint means the credentials are bad — fatal,
-    // never retried (request() only calls this once, and we do not retry).
     onUnauthorized: async () => false,
   }).catch(err => {
     const status = err?.response?.status;
@@ -262,7 +218,6 @@ async function getToken() {
   return tokenPromise;
 }
 
-// --- Public API --------------------------------------------------------------
 
 async function bnet(path) {
   const url = `${apiBase()}${path}${path.includes('?') ? '&' : '?'}locale=en_US`;
@@ -271,7 +226,6 @@ async function bnet(path) {
     headers: { Authorization: `Bearer ${await getToken()}` },
   }), {
     onUnauthorized: async () => {
-      // Token revoked server-side before its stated expiry: refresh once.
       invalidateToken();
       await getToken();
       return true;
@@ -279,8 +233,6 @@ async function bnet(path) {
   }));
 }
 
-// Fallback only — Blizzard's equipped_item_level is authoritative. Cosmetic
-// slots must never drag the average down (a level-1 shirt is not gear).
 const COSMETIC_SLOTS = new Set(['Shirt', 'Tabard']);
 function calcAvgIlvl(items) {
   const ilvls = items
@@ -295,10 +247,6 @@ function realmSlug(realm) {
   return realm.toLowerCase().replace(/'/g, '').replace(/\s+/g, '-');
 }
 
-// Life stats are matched by statistic ID when configured (stable across
-// Blizzard renames/localization) and by English display name otherwise; keys
-// that had to fall back to a name match are recorded so the build can log one
-// aggregate warning instead of failing silently when Blizzard renames one.
 const DEFAULT_LIFE_STAT_DEFS = [
   { key: 'totalDeaths', id: null, name: 'Total deaths' },
   { key: 'deathsFromFalling', id: null, name: 'Deaths from falling' },
@@ -319,13 +267,6 @@ const DEFAULT_LIFE_STAT_DEFS = [
 const lifeStatNameFallbacks = new Set();
 function getLifeStatFallbacks() { return [...lifeStatNameFallbacks]; }
 
-// Run-wide life-stat bookkeeping so the build can report renames and offer
-// ids to backfill:
-// - matched: defs that resolved (by id or name) for at least one character;
-//   a def missing from EVERY character after a successful achievements fetch
-//   is almost certainly a Blizzard rename → LIFE_STAT_UNMATCHED.
-// - idHints: the statistic id observed for defs still matched by name, so
-//   config/dashboard-config.json can be backfilled from the run log.
 const lifeStatMatched = new Set();
 const lifeStatIdHints = {};
 let achievementsFetches = 0;
@@ -336,9 +277,6 @@ function getLifeStatReport(defs) {
   return { unmatched, idHints: { ...lifeStatIdHints }, achievementsFetches };
 }
 
-// Character endpoints take the member's OWN realm slug: guild rosters include
-// characters from connected realms, and looking one up on the guild's realm
-// would 404 — or worse, return a same-named stranger.
 async function fetchCharacter(realm, name, opts = {}) {
   const lifeStatDefs = opts.lifeStatDefs?.length ? opts.lifeStatDefs : DEFAULT_LIFE_STAT_DEFS;
   const encoded = encodeURIComponent(name.toLowerCase());
@@ -363,9 +301,6 @@ async function fetchCharacter(realm, name, opts = {}) {
 
   const achData = achStats.status === 'fulfilled' ? achStats.value : {};
   if (achStats.status === 'fulfilled') achievementsFetches += 1;
-  // Every statistic is indexed, INCLUDING zero quantities: "0 deaths" and
-  // "no such statistic" must stay distinguishable, or a Blizzard rename turns
-  // into a silent zero for every character.
   const achByName = {};
   const achById = {};
   const idByName = {};
@@ -380,7 +315,6 @@ async function fetchCharacter(realm, name, opts = {}) {
     }
   })(achData.categories || []);
 
-  // null = not present in this character's statistics (never fabricate 0).
   const lifeStat = def => {
     const hasId = def.id !== null && def.id !== undefined;
     if (hasId && achById[def.id] !== undefined) { lifeStatMatched.add(def.key); return achById[def.id]; }
@@ -414,12 +348,8 @@ async function fetchCharacter(realm, name, opts = {}) {
   }));
 
   return {
-    // Stable identity: Blizzard character id + realm slug (names change on
-    // renames/transfers; files and owner mapping key off these).
     id: p.id || null,
     realmSlug: p.realm?.slug || realmSlug(realm),
-    // Which endpoint responses this record was built from — the V2 snapshot
-    // layer carries components forward individually when one fetch fails.
     sources: {
       profile: 'fresh',
       equipment: equipment.status === 'fulfilled' ? 'fresh' : 'unavailable',
@@ -458,10 +388,6 @@ async function fetchCharacter(realm, name, opts = {}) {
   };
 }
 
-// --- Dynamic raid catalog (journal API) --------------------------------------
-// Discovers the raid instances + encounters of ONE configured expansion, so a
-// new tier appears without a code change. Overrides supply short names and
-// season labels per journal instance id; unknown tiers get derived shorts.
 
 function deriveShort(name) {
   const words = name.split(/\s+/).filter(w => !/^(of|the|and|a|an)$/i.test(w));
@@ -472,10 +398,6 @@ function deriveShort(name) {
 async function fetchRaidCatalog(expansionId, tierOverrides = {}) {
   const ns = staticNs();
   const expansion = await bnet(`/data/wow/journal-expansion/${expansionId}?namespace=${ns}`);
-  // Blizzard's journal-expansion payload lists raids under `raids` (alongside
-  // `dungeons`); accept `instances` too in case the shape differs — and if
-  // neither matches, resolveCatalog's carry-forward keeps the previous
-  // catalog with a loud CATALOG_EMPTY warning rather than failing silently.
   const raidList = expansion.raids || expansion.instances || [];
   const tiers = [];
   for (const raid of raidList) {
@@ -648,7 +570,7 @@ module.exports = {
   fetchRaidProgress,
   fetchRaidCatalog,
   batched,
-  RAID_TIERS, // legacy fallback catalog; api/server.js still exports it
+  RAID_TIERS,
   AuthBadCredentialsError,
   HttpError,
 };

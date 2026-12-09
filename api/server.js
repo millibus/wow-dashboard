@@ -16,15 +16,14 @@ const {
 
 const CONFIG = loadConfig();
 const app = express();
-const cache = new NodeCache({ stdTTL: 300 }); // 5 min default
-const guildCache = new NodeCache({ stdTTL: 900 }); // 15 min for guild data
-const raidCache = new NodeCache({ stdTTL: 1800 }); // 30 min — raid data changes slowly
+const cache = new NodeCache({ stdTTL: 300 });
+const guildCache = new NodeCache({ stdTTL: 900 });
+const raidCache = new NodeCache({ stdTTL: 1800 });
 
 app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '..', 'docs')));
 
-// Cached character fetch (5 min)
 async function getCharacter(realm, name) {
   const key = `char:${realm}:${name}`;
   const cached = cache.get(key);
