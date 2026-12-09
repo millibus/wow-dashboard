@@ -13,10 +13,12 @@ try {
 
 function isStr(v) { return typeof v === 'string' && v.length > 0; }
 function isNum(v) { return typeof v === 'number' && Number.isFinite(v); }
+function isObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
 
 const FORBIDDEN = [/authorization/i, /bearer /i, /client_secret/i, /access_token/i];
 
 function validateMember(err, file, m, i) {
+  if (!isObject(m)) { err(file, `members[${i}] must be a JSON object`); return; }
   if (!isStr(m.name)) err(file, `members[${i}].name missing`);
   if (!isNum(m.level)) err(file, `members[${i}].level missing`);
   if (!isStr(m.className)) err(file, `members[${i}].className missing`);
@@ -41,16 +43,13 @@ function validateRaidFile(err, file, data) {
   if (!Array.isArray(data.tiers)) err(file, 'tiers must be an array');
   if (!Array.isArray(data.members)) { err(file, 'members must be an array'); return; }
   data.members.forEach((m, i) => {
+    if (!isObject(m)) { err(file, `members[${i}] must be a JSON object`); return; }
     if (!isStr(m.name)) err(file, `members[${i}].name missing`);
     if (!Array.isArray(m.tiers)) err(file, `members[${i}].tiers must be an array`);
   });
 }
 
 function validateCollectionsFile(err, file, data) {
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
-    err(file, 'must be an object keyed by character name');
-    return;
-  }
   for (const [name, entry] of Object.entries(data)) {
     if (!entry || typeof entry !== 'object') { err(file, `${name}: entry must be an object`); continue; }
     if (!entry.pets || !isNum(entry.pets.total) || !Array.isArray(entry.pets.pets)) {
@@ -87,6 +86,7 @@ function validateDir(dir, expectedGuilds = EXPECTED_GUILDS) {
     let data;
     try { data = JSON.parse(raw); }
     catch (e) { err(name, 'not valid JSON'); continue; }
+    if (!isObject(data)) { err(name, 'must be a JSON object'); continue; }
 
     if (name === 'generated-at.json') {
       if (!isStr(data.ts) || Number.isNaN(Date.parse(data.ts))) err(name, 'ts must be an ISO timestamp');

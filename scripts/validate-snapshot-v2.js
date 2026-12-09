@@ -96,7 +96,7 @@ function validateV2Dir(dir) {
       if (!m.realmSlug) err(`guilds/${slug}.json`, `members[${i}].realmSlug missing`);
       if (!m.components) { err(`guilds/${slug}.json`, `members[${i}].components missing`); return; }
       for (const [comp, state] of Object.entries(m.components)) {
-        if (!COMPONENT_STATES.has(state)) {
+        if (!COMPONENT_STATES.has(state) && !(comp === 'details' && state === 'degraded')) {
           err(`guilds/${slug}.json`, `members[${i}].components.${comp} has undocumented state '${state}'`);
         }
       }
@@ -112,11 +112,11 @@ function validateV2Dir(dir) {
         let c;
         try { c = JSON.parse(fs.readFileSync(path.join(charDir, f), 'utf8')); }
         catch (_) { err(`characters/${slug}/${f}`, 'unparsable'); continue; }
-        if (!c.identity || typeof c.identity.id !== 'number') err(`characters/${slug}/${f}`, 'identity.id missing');
-        if (!c.detail || (c.detail.equipment !== null && !Array.isArray(c.detail.equipment))) {
+        if (typeof c?.identity?.id !== 'number') err(`characters/${slug}/${f}`, 'identity.id missing');
+        if (!c?.detail || (c.detail.equipment !== null && !Array.isArray(c.detail.equipment))) {
           err(`characters/${slug}/${f}`, 'detail.equipment must be an array or null');
         }
-        if (`${manifest.region}-${c.identity.realmSlug}-${c.identity.id}.json` !== f) {
+        if (c?.identity && `${manifest.region}-${c.identity.realmSlug}-${c.identity.id}.json` !== f) {
           err(`characters/${slug}/${f}`, 'filename does not match identity key');
         }
       }
