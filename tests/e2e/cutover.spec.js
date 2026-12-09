@@ -1,6 +1,4 @@
 'use strict';
-// The dashboard is the site root, and the old /v2/ and /preview/ addresses
-// forward to the root so existing links and bookmarks keep working.
 
 const { test, expect } = require('@playwright/test');
 

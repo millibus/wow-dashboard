@@ -1,10 +1,4 @@
 'use strict';
-// End-to-end: run the real build-snapshot.js against the synthetic fixture API,
-// writing into a temp dir, then validate the output with the real validator.
-// Exercises URL-encoded character names (apostrophe, non-ASCII), the level
-// filter, raid tier matching, and the validation gate.
-//
-// Run with: node --test scripts/test/
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -98,4 +92,45 @@ test('validator rejects an empty or credential-tainted snapshot', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('v2 collections preserve same-name characters on connected realms', async t => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wow-snap-realms-'));
+  t.after(() => fs.rmSync(outDir, { recursive: true, force: true }));
+  const oauth = await startFakeOauth();
+  t.after(() => oauth.server.close());
+  const api = await startFixtureApi({
+    mutate(fixtures) {
+      const roster = fixtures['/data/wow/guild/onyxia/deaths-edge/roster'].members;
+      const original = roster.find(m => m.character.name === 'Decillin');
+      const realm = { name: "Area 52", slug: 'area-52' };
+      const id = original.character.id + 100;
+      roster.push({ ...original, character: { ...original.character, id, realm } });
+
+      const home = '/profile/wow/character/onyxia/decillin';
+      const connected = '/profile/wow/character/area-52/decillin';
+      for (const [key, data] of Object.entries(fixtures)) {
+        if (key === home || key.startsWith(home + '/')) fixtures[connected + key.slice(home.length)] = data;
+      }
+      fixtures[connected] = { ...fixtures[home], id, realm };
+      fixtures[connected + '/collections/mounts'] = { mounts: [] };
+      fixtures[connected + '/collections/pets'] = { pets: [] };
+    },
+  });
+  t.after(() => api.server.close());
+
+  const { code, stderr } = await runSnapshot({
+    BLIZZARD_CLIENT_ID: 'fixture-id',
+    BLIZZARD_CLIENT_SECRET: 'fixture-secret',
+    BLIZZARD_OAUTH_URL: oauth.url,
+    BLIZZARD_API_BASE: api.base,
+    SNAPSHOT_OUT_DIR: outDir,
+    GITHUB_OUTPUT: '',
+  });
+  assert.equal(code, 0, stderr);
+  const collections = JSON.parse(fs.readFileSync(path.join(outDir, 'v2', 'collections', 'deaths-edge', 'index.json'), 'utf8'));
+  assert.equal(collections.characters['us-onyxia-207690001']?.mounts.total, 2);
+  assert.equal(collections.characters['us-area-52-207690101']?.mounts.total, 0);
+  assert.ok(collections.characters['us-onyxia-207690001'].pets.total > 0);
+  assert.equal(collections.characters['us-area-52-207690101'].pets.total, 0);
 });

@@ -1,14 +1,4 @@
 'use strict';
-// Transport-policy tests for scripts/lib/blizzard.js, run against local HTTP
-// servers. Each test runs the client in a CHILD process so env-based config
-// (fast retries, small limits) and module state (token cache, metrics) are
-// isolated per test.
-//
-// Covers: auth-token 401 vs resource 401, timeout, 429 Retry-After (seconds
-// and HTTP-date), retry exhaustion, max global concurrency, token-refresh
-// locking.
-//
-// Run with: node --test scripts/test/
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
@@ -24,7 +14,6 @@ function listen(handler) {
   });
 }
 
-// Run a snippet in a child process with the client preloaded as `blizzard`.
 function runClient(code, env) {
   const script = `
     const blizzard = require(${JSON.stringify(LIB)});
@@ -116,7 +105,7 @@ test('resource 401 re-auths once and retries once', async () => {
 
 test('timeout aborts the request and eventually fails with a network code', async () => {
   const oauth = await listen((req, res) => okJson(res, TOKEN_OK));
-  const api = await listen(() => { /* never respond */ });
+  const api = await listen(() => { });
   try {
     const { stdout } = await runClient("return await blizzard.bnet('/slow');", {
       BLIZZARD_OAUTH_URL: `http://127.0.0.1:${oauth.address().port}/token`,
@@ -168,8 +157,6 @@ test('429 honors an HTTP-date Retry-After', async () => {
     if (hits === 2) gapMs = now - last;
     last = now;
     if (hits === 1) {
-      // HTTP dates truncate milliseconds, so +2500ms can parse as little as
-      // ~1501ms in the future — the assertion below must stay under that floor.
       res.writeHead(429, { 'Retry-After': new Date(Date.now() + 2500).toUTCString() });
       res.end('{}');
       return;
@@ -242,7 +229,7 @@ test('global limiter bounds concurrency and token refresh is locked to one reque
   let tokenRequests = 0;
   const oauth = await listen((req, res) => {
     tokenRequests += 1;
-    setTimeout(() => okJson(res, TOKEN_OK), 50); // slow token: a stampede would pile up here
+    setTimeout(() => okJson(res, TOKEN_OK), 50);
   });
   let inFlight = 0;
   let peak = 0;
@@ -268,3 +255,31 @@ test('global limiter bounds concurrency and token refresh is locked to one reque
     assert.equal(m.requests, 21, '20 API calls + 1 token request');
   } finally { oauth.close(); api.close(); }
 });
+
+for (const { endpoint, timeout, deadline } of [
+  { endpoint: 'resource', timeout: '150', deadline: '3000' },
+  { endpoint: 'OAuth', timeout: '3000', deadline: '150' },
+]) {
+  test(endpoint + ' timeout covers a JSON response stalled after headers', async t => {
+    let partialResponses = 0;
+    function stallAfterHeaders(_req, res) {
+      partialResponses += 1;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{');
+      const timer = setTimeout(() => res.end('}'), 700);
+      res.once('close', () => clearTimeout(timer));
+    }
+    const oauth = await listen(endpoint === 'OAuth' ? stallAfterHeaders : (_req, res) => okJson(res, TOKEN_OK));
+    t.after(() => oauth.close());
+    const api = await listen(stallAfterHeaders);
+    t.after(() => api.close());
+    const { stdout } = await runClient(endpoint === 'OAuth' ? 'return await blizzard.getToken();' : "return await blizzard.bnet('/slow-body');", {
+      BLIZZARD_OAUTH_URL: 'http://127.0.0.1:' + oauth.address().port + '/token',
+      BLIZZARD_API_BASE: 'http://127.0.0.1:' + api.address().port,
+      BLIZZARD_TIMEOUT_MS: timeout,
+      BLIZZARD_DEADLINE_MS: deadline,
+    });
+    assert.ok(partialResponses > 0, 'at least one response began');
+    assert.match(stdout, /^ERR:.*"code":"ETIMEDOUT"/);
+  });
+}

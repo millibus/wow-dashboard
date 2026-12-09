@@ -1,16 +1,4 @@
 #!/usr/bin/env node
-// Build static JSON snapshots of guild data for the GitHub Pages frontend.
-// Runs hourly via .github/workflows/refresh-data.yml. Also runnable locally:
-//   BLIZZARD_CLIENT_ID=... BLIZZARD_CLIENT_SECRET=... node scripts/build-snapshot.js
-//
-// Produces the transactional V2 snapshot (docs/data/v2/**) — stable character
-// identity, manifest with per-component status/counts/hashes, component-level
-// carry-forward from the previous published snapshot, staged + validated
-// before publishing (see scripts/lib/snapshot-v2.js).
-//
-// Guild isolation: one guild's roster failure never aborts the other guild and
-// never discards good data — that guild is carried forward. Exit code is 1
-// only when NOTHING publishable was produced.
 
 const fs = require('fs');
 const path = require('path');
@@ -39,21 +27,15 @@ const CONFIG = loadConfig();
 require('./lib/blizzard').setRegion(CONFIG.region);
 const GUILDS = Object.fromEntries(CONFIG.guilds.map(g => [g.slug, g]));
 
-// SNAPSHOT_OUT_DIR is a test seam (write into a temp dir); production never sets it.
 const OUT_DIR = process.env.SNAPSHOT_OUT_DIR || path.join(__dirname, '..', 'docs', 'data');
-// SNAPSHOT_TRACKED_PATH is a test seam; production never sets it.
 const OWNER_CONFIG = process.env.SNAPSHOT_TRACKED_PATH
   || path.join(__dirname, '..', 'config', 'tracked-characters.json');
 
-// Discover the current expansion's raid catalog, on its own cadence, carrying
-// forward the previous catalog on failure or catastrophic shrink. With neither
-// a fresh discovery nor a previous catalog, the built-in fallback keeps the
-// raid feature limping instead of silently empty.
 async function resolveCatalog(prev, warnings) {
   const cadenceMs = CONFIG.cadencesHours.catalog * 3600e3;
   const prevCatalog = prev?.catalog || null;
   if (prevCatalog?.fetchedAt && Date.now() - Date.parse(prevCatalog.fetchedAt) < cadenceMs) {
-    return { ...prevCatalog, status: 'fresh' }; // within cadence — reuse is not degradation
+    return { ...prevCatalog, status: 'fresh' };
   }
   try {
     const c = await fetchRaidCatalog(CONFIG.activeExpansionId, CONFIG.tierOverrides);
@@ -73,10 +55,6 @@ async function resolveCatalog(prev, warnings) {
   }
 }
 
-// Fetch everything for one guild. Performs NO writes — returns a structured
-// result the two writers consume. Throws only propagate as roster_failed.
-// `reuse` marks components whose previous data is still within its cadence:
-// those members are not refetched (unless they have no previous data at all).
 async function fetchGuild(slug, catalog, prevGuild, reuse, ownerCfg) {
   const cfg = GUILDS[slug];
   if (!cfg) throw new Error(`Unknown guild slug: ${slug}`);
@@ -95,8 +73,6 @@ async function fetchGuild(slug, catalog, prevGuild, reuse, ownerCfg) {
   const members = eligible.map(e => ({
     id: e.character?.id ?? null,
     name: e.character?.name,
-    // The member's OWN realm: connected-realm guilds mix realms, and every
-    // character endpoint below must be addressed to this slug, not cfg.realm.
     realmSlug: e.character?.realm?.slug || realmSlug(cfg.realm),
     rank: e.rank,
     level: e.character?.level || 0,
@@ -117,8 +93,6 @@ async function fetchGuild(slug, catalog, prevGuild, reuse, ownerCfg) {
   }, 200);
   console.log(`[${slug}] ${members.filter(m => m.detail).length} characters populated`);
 
-  // Expensive components (raids, collections) only for TRACKED characters at
-  // raid level, capped loudly — never a silent slice.
   const tracked = m => !CONFIG.expensive.trackedOnly || v2.resolveOwner(ownerCfg, m) !== null;
   let expensive = members.filter(m => (m.detail?.level ?? m.level) >= CONFIG.raidMinLevel && tracked(m));
   if (expensive.length > CONFIG.limits.raidMemberCap) {
@@ -126,8 +100,6 @@ async function fetchGuild(slug, catalog, prevGuild, reuse, ownerCfg) {
     expensive = expensive.slice(0, CONFIG.limits.raidMemberCap);
   }
 
-  // Cadence: within a component's window, only members with no previous data
-  // are fetched (a new tracked member should not wait a day for collections).
   const needsFetch = (m, kind) => {
     if (!reuse[kind] || !prevGuild) return true;
     const key = v2.identityKey(m);
@@ -162,7 +134,6 @@ async function fetchGuild(slug, catalog, prevGuild, reuse, ownerCfg) {
     guildName: rosterData.guild?.name || slug,
     faction: cfg.faction,
     realm: cfg.realm,
-    // Display name of the guild's home realm, from the API when it says so.
     realmName: rosterData.guild?.realm?.name || titleCase(cfg.realm),
     members: members.filter(m => m.id !== null && m.name),
   };
@@ -172,17 +143,12 @@ function titleCase(slug) {
   return String(slug).split('-').map(w => w ? w[0].toUpperCase() + w.slice(1) : w).join(' ');
 }
 
-// Expose the failure class to the workflow's alert step (used as the
-// incident-issue fingerprint). No-op outside GitHub Actions.
 function recordFailureCode(code) {
   if (process.env.GITHUB_OUTPUT) {
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `failure_code=${code}\n`);
   }
 }
 
-// One token request before any data fetch. A 401/403 here means the client
-// credentials themselves are bad — fail immediately with a compact code
-// instead of hammering every endpoint and leaking failure details per call.
 async function oauthPreflight() {
   try {
     await getToken();
@@ -244,7 +210,6 @@ async function main() {
   };
   for (const slug of slugs) {
     const prevGuild = prev?.guilds?.[slug] || null;
-    // A component's previous data within its cadence is reused, not refetched.
     const withinCadence = kind => {
       const at = prevGuild?.meta?.componentFetchedAt?.[kind];
       return Boolean(at && Date.now() - Date.parse(at) < CONFIG.cadencesHours[kind] * 3600e3);
@@ -267,8 +232,6 @@ async function main() {
     if (merged.errors?.length) console.log(`[${slug}] status=${merged.status} errors=${merged.errors.join(',')}`);
     else console.log(`[${slug}] status=${merged.status}`);
 
-    // Level-cap drift guard: a new expansion raised the cap and the config
-    // was not updated — warn loudly instead of silently miscounting.
     const maxLevel = Math.max(0, ...(merged.roster?.members || []).map(m => m.level || 0));
     if (maxLevel > CONFIG.levelCap) {
       warnings.push(`LEVEL_CAP_DRIFT: observed level ${maxLevel} in ${slug} exceeds configured levelCap ${CONFIG.levelCap} — update config/dashboard-config.json`);
@@ -285,7 +248,6 @@ async function main() {
     process.exit(1);
   }
 
-  // V2: stage → validate → publish atomically.
   const { stagingDir, manifest } = v2.buildStaging(OUT_DIR, guildOutputs);
   const problems = validateV2Dir(stagingDir);
   if (problems.length) {
@@ -302,9 +264,6 @@ async function main() {
   if (fallbacks.length) {
     console.log(`WARNING LIFE_STAT_NAME_FALLBACK: matched by display name instead of id: ${fallbacks.join(', ')} — backfill ids in config/dashboard-config.json`);
   }
-  // A definition that matched NO character after successful achievements
-  // fetches is almost certainly a Blizzard rename. It now publishes as null
-  // (unknown) rather than a silent 0, and this is the signal to fix config.
   const report = getLifeStatReport(CONFIG.lifeStatDefs);
   if (report.unmatched.length) {
     console.log(`WARNING LIFE_STAT_UNMATCHED: no character had a statistic matching ${report.unmatched.join(', ')} (${report.achievementsFetches} achievements fetches) — the display name in config/dashboard-config.json is probably stale`);

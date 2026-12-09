@@ -1,10 +1,4 @@
 'use strict';
-// Regression coverage for the post-audit fixes:
-// - connected-realm members are fetched on THEIR realm and keyed by it
-// - life stats: a present-but-zero statistic is 0, an absent one is null,
-//   and a definition matching no character raises LIFE_STAT_UNMATCHED
-// - the run log offers statistic ids to backfill for name-matched keys
-// - the guild's realm display name reaches both output layers
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -45,7 +39,6 @@ test('connected-realm members are fetched on their own realm and keyed by it', a
     const r = await runSnapshot(outDir, api, oauth);
     assert.equal(r.code, 0, r.stderr);
 
-    // The profile call went to the member's realm, never the guild's.
     assert.ok(api.hits['/profile/wow/character/thrall/farshore'] >= 1, 'fetched on thrall');
     assert.equal(api.hits['/profile/wow/character/onyxia/farshore'], undefined, 'never looked up on onyxia');
 
@@ -57,7 +50,6 @@ test('connected-realm members are fetched on their own realm and keyed by it', a
       'character file keyed by the member realm');
     assert.ok(r.stdout.includes('1 member(s) on connected realms'));
 
-    // Realm display name flows from the API into the snapshot.
     assert.equal(roster.realm, 'Onyxia');
   } finally {
     oauth.server.close(); api.server.close();
@@ -85,7 +77,6 @@ test('life stats: zero is 0, absent is null, and ids are offered for backfill', 
     assert.equal(dec.lifeStats.totalDeaths, 123);
     assert.equal(dec.lifeStats.bossesDefeated, 3, 'composite sums when its sources exist');
 
-    // Every configured id is null today, so the run offers the observed ids.
     const m = r.stdout.match(/LIFE_STAT_ID_SUGGESTIONS: .*?(\{.*\})/);
     assert.ok(m, 'id suggestions printed');
     const hints = JSON.parse(m[1]);
@@ -103,7 +94,6 @@ test('a life-stat definition that matches no character raises LIFE_STAT_UNMATCHE
   const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
   cfg.lifeStatDefs = [
     { key: 'totalDeaths', id: null, name: 'Total deaths' },
-    // Simulates a Blizzard rename: the configured display name no longer exists.
     { key: 'questsCompleted', id: null, name: 'Quests finished (renamed)' },
   ];
   const cfgPath = path.join(outDir, 'config.json');

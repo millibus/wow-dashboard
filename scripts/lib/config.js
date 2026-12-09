@@ -1,11 +1,4 @@
 'use strict';
-// Loader for config/dashboard-config.json — the single source of truth for
-// expansion- and guild-shaped constants (region, activeExpansionId, level cap,
-// guilds, limits, cadences, tier overrides, life-stat definitions).
-//
-// SNAPSHOT_CONFIG_PATH is a test seam (point at a modified copy); production
-// never sets it. Missing fields fall back to safe defaults so a partially
-// edited config degrades loudly in review, not silently at runtime.
 
 const fs = require('fs');
 const path = require('path');
@@ -17,7 +10,7 @@ const DEFAULTS = {
   activeExpansionId: null,
   levelCap: 90,
   raidMinLevel: 80,
-  minMemberLevel: 10, // roster members below this are not fetched at all
+  minMemberLevel: 10,
   archiveThresholdDays: 30,
   guilds: [],
   limits: { minMembers: 2, maxShrinkPercent: 40, raidMemberCap: 60 },

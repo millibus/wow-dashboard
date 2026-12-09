@@ -1,14 +1,8 @@
 'use strict';
-// Serves scripts/fixtures/blizzard-fixtures.json as a fake Blizzard API for
-// tests: lookup is by decoded pathname (query strings ignored), unknown paths
-// 404. Also provides a fake OAuth endpoint. Used with the BLIZZARD_API_BASE /
-// BLIZZARD_OAUTH_URL env seams in scripts/lib/blizzard.js.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
-// FIXTURES_PATH lets the capture workflow run the whole suite against a
-// freshly captured file before it is committed.
 const DEFAULT_FIXTURES = process.env.FIXTURES_PATH
   || path.join(__dirname, '..', '..', 'fixtures', 'blizzard-fixtures.json');
 
@@ -16,19 +10,16 @@ function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-// opts.mutate(fixtures) may edit the fixture map (its return value, if any,
-// replaces it); opts.overrides[pathname] = { status, body } forces a response
-// for that decoded pathname. Both exist so tests can simulate partial outages.
 async function startFixtureApi(opts = {}) {
   const { fixturesPath = DEFAULT_FIXTURES, mutate, overrides = {} } = opts;
   let fixtures = JSON.parse(fs.readFileSync(fixturesPath, 'utf8'));
   if (mutate) fixtures = mutate(fixtures) || fixtures;
-  const hits = {}; // decoded pathname → request count, for cadence assertions
+  const hits = {};
   const server = http.createServer((req, res) => {
     let pathname;
     try { pathname = new URL(req.url, 'http://x').pathname; }
     catch (_) { pathname = String(req.url).split('?')[0]; }
-    try { pathname = decodeURIComponent(pathname); } catch (_) { /* keep encoded */ }
+    try { pathname = decodeURIComponent(pathname); } catch (_) { }
     hits[pathname] = (hits[pathname] || 0) + 1;
     const override = overrides[pathname];
     if (override) {

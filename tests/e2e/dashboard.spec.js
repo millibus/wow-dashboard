@@ -1,11 +1,4 @@
 'use strict';
-// Functional browser coverage for the dashboard, against a snapshot built by
-// the real pipeline from fixtures.
-//
-// Fixture roster (deaths-edge): Decillin (90, ilvl 209), Farshore (85, ilvl
-// 150, another realm), Revän (80, ilvl 95), Kel'thar (75, ilvl 98), plus a
-// level-5 member the pipeline filters out entirely. Every guild member is
-// listed by default; logins are old, so the "seen lately" scope is empty.
 
 const { test, expect } = require('@playwright/test');
 const { stubRenders } = require('./helpers');
@@ -19,9 +12,6 @@ test.describe('roster', () => {
     await page.goto('/?guild=deaths-edge');
     await expect(page.locator('.char-card')).toHaveCount(4);
     const names = await page.locator('.char-name').allTextContents();
-    // Level, then item level within a level. Kel'thar's item level (98) is
-    // higher than Revän's (95), but Revän is the higher level: item level is
-    // never compared across levels.
     expect(names).toEqual(['Decillin', 'Farshore', 'Revän', "Kel'thar"]);
   });
 
@@ -51,7 +41,6 @@ test.describe('roster', () => {
     await expect(page).toHaveURL(/sort=name/);
     expect(await page.locator('.char-name').allTextContents())
       .toEqual(['Decillin', 'Farshore', "Kel'thar", 'Revän']);
-    // An old link's sort=ilvl is the level sort now, not an error.
     await page.goto(`${ALL}&sort=ilvl`);
     await expect(page.locator('.char-name').first()).toHaveText('Decillin');
     await expect(page.locator('#sort')).toHaveValue('level');
@@ -71,12 +60,10 @@ test.describe('character detail', () => {
     const dialog = page.locator('#detail-dialog');
     await expect(dialog).toHaveAttribute('open', '');
     await expect(page.locator('.detail-title')).toHaveText('Decillin');
-    // equipped_item_level is authoritative — cosmetic slots never drag it down.
     await expect(page.locator('.detail-ilvl b')).toHaveText('209');
     await expect(page.locator('.gear-table tbody tr').nth(2)).toBeVisible();
     expect(await page.locator('.gear-table tbody tr').count()).toBeGreaterThanOrEqual(3);
 
-    // Focus must stay inside the dialog after the async detail load re-renders it.
     expect(await page.evaluate(() =>
       document.getElementById('detail-dialog').contains(document.activeElement))).toBe(true);
 
@@ -100,15 +87,12 @@ test.describe('leaderboard', () => {
     const firstRow = page.locator('.lb-table tbody tr').first();
     await expect(firstRow).toContainText('Decillin');
     await expect(firstRow.locator('.num')).toHaveText('209');
-    // Only Decillin is level 90 (the cap comes from the manifest). The other
-    // three have item levels too, but on other scales: counted, not ranked.
     await expect(page.locator('.lb-table tbody tr')).toHaveCount(1);
     await expect(page.locator('#view')).toContainText('3 characters are below level 90 and not ranked');
 
     await page.getByRole('button', { name: 'Deaths', exact: true }).click();
     await expect(page).toHaveURL(/metric=deaths/);
     await expect(page.locator('.lb-table tbody tr').first()).toContainText('123');
-    // Every member is eligible for a lifetime metric, whatever their level.
     expect(await page.locator('.lb-table tbody tr').count()).toBeGreaterThan(1);
   });
 
@@ -123,8 +107,7 @@ test.describe('raids', () => {
   test('builds the boss matrix from the discovered catalog', async ({ page }) => {
     await page.goto(`${ALL}&tab=raids`);
     await expect(page.locator('.tier-title h3')).toHaveText('Liberation of Undermine');
-    // Two encounters discovered via the journal API in the fixtures.
-    await expect(page.locator('.matrix thead th')).toHaveCount(3); // corner + 2 bosses
+    await expect(page.locator('.matrix thead th')).toHaveCount(3);
     await expect(page.locator('.matrix tbody tr')).toHaveCount(2);
     const vexieCell = page.locator('.matrix tbody tr').first().locator('.matrix-cell').first();
     await expect(vexieCell).toHaveText('4');
@@ -151,8 +134,8 @@ test.describe('raids', () => {
     await page.getByRole('button', { name: 'Heroic', exact: true }).click();
     await expect(page).toHaveURL(/diff=heroic/);
     const cells = page.locator('.matrix tbody tr').first().locator('.matrix-cell');
-    await expect(cells.first()).toHaveText('1');   // one heroic Vexie kill
-    await expect(cells.nth(1)).toHaveText('—');    // no heroic Cauldron kill recorded
+    await expect(cells.first()).toHaveText('1');
+    await expect(cells.nth(1)).toHaveText('—');
   });
 });
 
@@ -208,15 +191,12 @@ test.describe('navigation', () => {
     await page.getByRole('button', { name: 'Riot Act' }).click();
     await expect(page).toHaveURL(/guild=riot-act/);
     await expect(page.locator('#guild-title')).toContainText('Riot');
-    // The raid view must reflect the new guild, not the old roster's raiders.
     await expect(page.locator('.matrix tbody tr, .empty-state')).not.toContainText('Decillin');
   });
 });
 
 test.describe('degraded data', () => {
   test('a stale snapshot raises the banner and the stale pill', async ({ page }) => {
-    // Rewrite publishedAt in flight — the page must react to the data it is
-    // actually served, without any build step.
     await page.route('**/data/v2/manifest.json*', async route => {
       const res = await route.fetch();
       const manifest = JSON.parse(await res.text());

@@ -31,6 +31,11 @@ jobs:
       - name: Run tests (unit + end-to-end pipeline against fixtures)
         run: npm test
 
+      - name: Test legacy API routes
+        run: |
+          npm ci --prefix api
+          npm test --prefix api
+
       - name: Validate committed snapshot data
         run: node scripts/validate-snapshot-v2.js docs/data/v2 --allow-missing
 

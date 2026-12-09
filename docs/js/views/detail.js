@@ -1,11 +1,3 @@
-// The character sheet (a modal dialog). Loads characters/{slug}/{key}.json on
-// open; components that are carried forward or unavailable say so explicitly —
-// missing data is never rendered as zeros, and a member the armory has no
-// profile for gets a designed "nothing on file" sheet instead of an error.
-//
-// The sheet states facts (level, item level, last seen, sockets, enchants).
-// It does not judge whether a character is ready for anything.
-
 import { el, clear } from '../dom.js';
 import { fetchSnapshotFile, identityKey } from '../api.js';
 import { classColor, levelCap, ownerLabel, SHEET_CROP, STAGE } from '../config.js';
@@ -26,23 +18,15 @@ export function setupDialog(dialog, onClosed) {
     opener = null;
     onClosed();
   });
-  // Click on the backdrop closes (the dialog element itself is the target
-  // only when the click lands outside .detail-body).
   dialog.addEventListener('click', e => {
     if (e.target === dialog) dialog.close();
   });
 }
 
-// `ctx`: { onOpen(member) } — lets the sheet step to another character (the
-// same player's alts) without closing.
 export async function openDetail(dialog, member, state, ctx = {}) {
-  // Stepping from one sheet to another keeps the original opener, so closing
-  // still returns focus to the row the reader started from.
   if (!dialog.open) opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const key = identityKey(member);
   const snap = state.manifest?.snapshotId || '';
-  // The same sheet re-opened under a newer snapshot (a refresh while it is on
-  // screen): keep what is showing until the new file is in hand.
   const inPlace = dialog.open && dialog.dataset.key === key;
   dialog.dataset.snap = snap;
 
@@ -62,21 +46,15 @@ export async function openDetail(dialog, member, state, ctx = {}) {
   } catch (err) {
     error = err;
   }
-  // closed, stepped to another sheet, or answered for an older snapshot
   if (!dialog.open || dialog.dataset.key !== key || dialog.dataset.snap !== snap) return;
   renderShell(dialog, member, charFile, state, ctx,
     error ? { status: 'The rest of this sheet could not be loaded. Try again after the next refresh.' } : {});
 }
 
 function renderShell(dialog, member, charFile, state, ctx, { status = null, bare = false } = {}) {
-  // Rebuilding an OPEN dialog destroys the focused node and `autofocus` is
-  // only honored by showModal(), so focus must be restored by hand below.
   const active = dialog.open && dialog.contains(document.activeElement) ? document.activeElement : null;
   const hadFocusInside = dialog.open && (!!active || document.activeElement === document.body);
   const focusKey = active ? sheetFocusKey(active) : null;
-  // Re-rendering the sheet that is already showing (its file arrived, or a
-  // newer snapshot did) keeps the reader's place; a different sheet starts
-  // at the top.
   const scrollTop = dialog.open && dialog.dataset.key === identityKey(member) ? dialog.scrollTop : 0;
   clear(dialog);
   dialog.dataset.key = identityKey(member);
@@ -92,8 +70,6 @@ function renderShell(dialog, member, charFile, state, ctx, { status = null, bare
     onclick: () => dialog.close(),
   }, el('span', { 'aria-hidden': 'true', text: '←' }), el('span', { text: 'Back' }));
   body.append(el('div', { class: 'sheet-bar' }, closeBtn));
-  // Focus goes back to the control the reader was on when it still exists
-  // (matched by what it is, since the node itself was rebuilt), else to Back.
   const restoreFocus = () => {
     dialog.scrollTop = scrollTop;
     if (!hadFocusInside) return;
@@ -139,7 +115,6 @@ function renderShell(dialog, member, charFile, state, ctx, { status = null, bare
       `The armory has no profile for ${member.name} right now, which usually means the character has not been played in a long while. ` +
       'Name, level and rank come from the guild roster; everything else is unknown rather than zero.' }));
   }
-  // No armory link on a bare sheet: the armory is exactly what has no page.
   const link = bare ? null : armoryLink(member);
   if (link) id.append(link);
   top.append(id);
@@ -159,14 +134,10 @@ function renderShell(dialog, member, charFile, state, ctx, { status = null, bare
   restoreFocus();
 }
 
-// Identity of a focusable control in the sheet that survives a rebuild.
 function sheetFocusKey(node) {
   return [node.tagName, node.getAttribute('href') || '', node.dataset?.fk || '', node.textContent.trim()].join('|');
 }
 
-// The full-body render under an arch. The render service gives no bounds, so
-// one generic crop (SHEET_CROP) frames every character; a missing or broken
-// render falls back to the initial, never a broken image.
 function renderArt(member, detail) {
   const url = detail?.mainRawUrl || mainRawUrl(member);
   const frame = el('div', { class: 'sheet-art', style: { '--class-color': classColor(member.className) } });
@@ -194,8 +165,6 @@ function renderArt(member, detail) {
   return frame;
 }
 
-// Blizzard's public armory profile. Built only from the identity fields the
-// snapshot already keys on; a member missing any of them gets no link.
 export function armoryUrl(member) {
   if (!member.region || !member.realmSlug || !member.name) return null;
   const name = encodeURIComponent(member.name.toLowerCase());
@@ -211,12 +180,6 @@ function armoryLink(member) {
   });
 }
 
-// The character file carries ONE timestamp, sourceUpdatedAt, and it tracks
-// the profile: when the profile was fetched fresh this run but a single
-// component (gear, stats) was carried forward, that timestamp is "now" and
-// says nothing about how old the carried component is. So the date is shown
-// only when the whole record was carried forward; otherwise the note stays
-// generic rather than claiming "from just now" about genuinely old data.
 function sectionNote(state, charFile) {
   if (state === 'carried_forward') {
     const wholeRecordCarried = charFile?.components?.profile === 'carried_forward';
@@ -239,7 +202,6 @@ function section(title, note, aside = null) {
 function appendGear(body, detail, components, charFile) {
   const note = sectionNote(components.equipment, charFile);
   const items = Array.isArray(detail?.equipment) ? detail.equipment : null;
-  // Plain gear facts, counted from the pieces themselves. No verdict.
   let facts = null;
   if (items?.length) {
     const sockets = items.filter(i => i.hasEmptySocket).length;
@@ -307,7 +269,6 @@ function appendStats(body, detail, components, charFile) {
   body.append(sec);
 }
 
-// The lifetime statistics, written as a sentence rather than a grid of tiles.
 function appendLife(body, member, detail, components, charFile) {
   const life = detail?.lifeStats;
   const note = sectionNote(components.achievements, charFile);
@@ -352,9 +313,6 @@ function appendLife(body, member, detail, components, charFile) {
   body.append(sec);
 }
 
-// Alts are grouped quietly: the other characters that belong to the same
-// player, with the player's name only if the manifest supplies one. The raw
-// owner id is never shown.
 function appendAlts(body, member, state, ctx) {
   if (!member.owner) return;
   const alts = (state.roster?.members || [])

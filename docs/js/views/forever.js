@@ -1,9 +1,3 @@
-// World of Warcraft: Forever — the coming-soon state.
-//
-// There is no Forever guild yet, so this view shows no characters, no sample
-// data and no dates. It says what is true (nothing is here), what will be
-// here once a guild exists, and how to get back to the game that has data.
-
 import { el, clear } from '../dom.js';
 
 const WAITING = [

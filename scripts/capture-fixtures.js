@@ -1,15 +1,5 @@
 #!/usr/bin/env node
 'use strict';
-// Capture REAL Blizzard responses as deterministic test fixtures, replacing the
-// synthetic set in scripts/fixtures/blizzard-fixtures.json. Run locally with
-// valid credentials (never in CI):
-//
-//   BLIZZARD_CLIENT_ID=... BLIZZARD_CLIENT_SECRET=... node scripts/capture-fixtures.js
-//
-// Records the roster for each guild plus the full endpoint set for the first
-// N characters per guild, keyed by decoded pathname. Responses contain no
-// credentials, but the output is scanned anyway and the write refuses if any
-// credential form appears.
 
 const fs = require('fs');
 const path = require('path');
@@ -20,8 +10,6 @@ const { loadConfig } = require('./lib/config');
 const CONFIG = loadConfig();
 setRegion(CONFIG.region);
 const CHARS_PER_GUILD = 2;
-// FIXTURES_OUT lets the capture workflow write to a temp path and upload it
-// as an artifact instead of touching the repo.
 const OUT = process.env.FIXTURES_OUT || path.join(__dirname, 'fixtures', 'blizzard-fixtures.json');
 
 async function main() {
@@ -47,8 +35,6 @@ async function main() {
     }
   }
 
-  // The journal endpoints the raid-catalog discovery depends on — the shape
-  // guessed for the synthetic fixtures (raids vs instances) gets settled here.
   if (CONFIG.activeExpansionId) {
     try {
       await record(`/data/wow/journal-expansion/${CONFIG.activeExpansionId}?namespace=${staticNs()}`);

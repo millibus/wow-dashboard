@@ -1,41 +1,30 @@
-/* Design tokens. Two materials, one site:
-     the BANNER — a dark, faction-coloured scene (header + stage), and
-     the PAGE   — warm ivory paper with ink, serif headings and quiet rules.
-   The faction (Horde ember, Alliance night) and the game (Retail, Forever)
-   only ever change the --stage-* and --accent tokens; nothing else moves. */
 :root {
-  /* Paper */
   --paper: #f3f0e8;
-  --paper-2: #ebe6da;     /* tinted panels, pressed states */
-  --paper-3: #e2dccd;     /* wells, arch backs */
-  --rule: #d8d1c1;        /* hairlines (non-text) */
-  --rule-strong: #b3aa97; /* control borders (3:1 on paper) */
+  --paper-2: #ebe6da;
+  --paper-3: #e2dccd;
+  --rule: #d8d1c1;
+  --rule-strong: #b3aa97;
 
-  /* Ink — every one of these clears AA (4.5:1) on --paper and --paper-2. */
   --ink: #26231f;
   --ink-2: #4f4a43;
   --ink-3: #645e55;
 
-  /* Accent on paper: links, the active tab, marks. Set per faction below. */
   --accent: #6b4a2b;
-  --accent-ink: #fff9ef;  /* text on an --accent fill */
+  --accent-ink: #fff9ef;
 
-  /* The stage. */
-  --stage-0: #17130f;     /* deepest tone: header bar, ground */
+  --stage-0: #17130f;
   --stage-0-rgb: 23 19 15;
   --stage-1: #2b241c;
-  --stage-glow: #d9a25f;  /* the one bright tone: switch, focus, dots */
+  --stage-glow: #d9a25f;
   --on-stage: #fbf3e4;
-  --on-stage-2: #dccfbd;  /* secondary text on the stage (AA on --stage-0) */
+  --on-stage-2: #dccfbd;
 
-  /* States */
   --good: #226b3a;
   --warn-bg: #f0deb0;
   --warn-ink: #4a3300;
   --alert-bg: #7a1f1c;
   --alert-ink: #fff4ee;
 
-  /* Item quality as text on paper (darkened from the game's hues to AA). */
   --q-poor: #5c5c59;
   --q-common: var(--ink);
   --q-uncommon: #196b10;
@@ -45,7 +34,6 @@
   --q-artifact: #735a10;
   --q-heirloom: #06677e;
 
-  /* Type */
   --font-poster: 'Sofia Sans Extra Condensed', 'Arial Narrow', 'Helvetica Neue Condensed', 'Roboto Condensed', 'Liberation Sans Narrow', Impact, sans-serif;
   --font-serif: 'Instrument Serif', 'Iowan Old Style', 'Times New Roman', 'Liberation Serif', 'Nimbus Roman', Times, serif;
   --font-body: 'Sofia Sans', 'Avenir Next', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Liberation Sans', system-ui, sans-serif;
@@ -80,7 +68,6 @@
   --stage-glow: #f5c451;
 }
 
-/* Forever: evergreen and bronze, and a slightly warmer sheet of paper. */
 :root[data-game="forever"] {
   --accent: #175a4c;
   --stage-0: #051d1b;

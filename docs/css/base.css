@@ -1,4 +1,3 @@
-/* Base: reset, layout shell, typography, accessibility primitives. */
 *, *::before, *::after { box-sizing: border-box; }
 
 html {
@@ -20,9 +19,6 @@ body {
 
 img { max-width: 100%; }
 
-/* Any `display` rule outranks the UA stylesheet's [hidden] — without this a
-   hidden-but-styled element (the stale banner, the toolbar) still takes up
-   space. Hiding is a state the markup declares; CSS must not overrule it. */
 [hidden] { display: none !important; }
 
 button, input, select {
@@ -37,15 +33,13 @@ ul, ol { padding: 0; list-style: none; }
 
 a { color: var(--accent); text-underline-offset: 3px; }
 
-/* One focus treatment everywhere: a 2px ring in ink on paper, in the stage's
-   bright tone on the banner. Never removed, only restyled. */
 :focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
   border-radius: 2px;
 }
 .banner :focus-visible { outline-color: var(--on-stage); }
-#view:focus { outline: none; } /* programmatic focus target after a re-render */
+#view:focus { outline: none; }
 
 .visually-hidden {
   position: absolute;

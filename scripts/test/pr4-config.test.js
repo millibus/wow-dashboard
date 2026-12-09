@@ -1,9 +1,4 @@
 'use strict';
-// PR4 scenarios: dynamic raid-catalog discovery with cadence + carry-forward,
-// tracked-character policy, collections/raids cadence reuse, level-cap drift
-// guard, and id-first life-stat matching with a logged name fallback.
-//
-// Run with: node --test scripts/test/
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -70,7 +65,6 @@ test('raid catalog is discovered from the journal API and drives the snapshot', 
 test('catalog discovery failure carries the previous catalog forward with a warning', async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr4-catfail-'));
   const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr4-cfg-'));
-  // catalog cadence 0 forces a re-discovery on every run.
   const cfgPath = makeConfig(cfgDir, c => { c.cadencesHours.catalog = 0; });
   try {
     let oauth = await startFakeOauth();
@@ -209,7 +203,7 @@ test('the configured region threads through to identities and the manifest', asy
 test('level-cap drift produces a loud warning in output and manifest', async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr4-drift-'));
   const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr4-driftcfg-'));
-  const cfgPath = makeConfig(cfgDir, c => { c.levelCap = 80; }); // fixtures have level-90s
+  const cfgPath = makeConfig(cfgDir, c => { c.levelCap = 80; });
   const oauth = await startFakeOauth();
   const api = await startFixtureApi();
   try {
@@ -223,10 +217,9 @@ test('level-cap drift produces a loud warning in output and manifest', async () 
 test('life stats match by id first; a wrong id falls back to name with a logged warning', async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr4-stats-'));
   const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr4-statscfg-'));
-  // Fixture 'Total deaths' has id 60; configure a wrong id to force the fallback.
   const cfgPath = makeConfig(cfgDir, c => {
     c.lifeStatDefs.find(d => d.key === 'totalDeaths').id = 4242;
-    c.lifeStatDefs.find(d => d.key === 'questsCompleted').id = 98; // correct id → id match
+    c.lifeStatDefs.find(d => d.key === 'questsCompleted').id = 98;
   });
   const oauth = await startFakeOauth();
   const api = await startFixtureApi();
