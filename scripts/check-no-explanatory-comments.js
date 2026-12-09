@@ -562,6 +562,7 @@ function scanShell(file, source) {
   const findings = [];
   const lines = source.split('\n');
   const queue = [];
+  let seenCode = false;
   for (let li = 0; li < lines.length; li += 1) {
     const raw = lines[li].replace(/\r$/, '');
     if (queue.length) {
@@ -571,14 +572,17 @@ function scanShell(file, source) {
       continue;
     }
     if (li === 0 && raw.startsWith('#!')) continue;
-    scanShellLine(raw, li + 1, queue, findings, file);
+    const sawCode = scanShellLine(raw, li + 1, queue, findings, file, !seenCode);
+    if (sawCode) seenCode = true;
   }
   return findings;
 }
 
-function scanShellLine(line, lineNo, queue, findings, file) {
+function scanShellLine(line, lineNo, queue, findings, file, headerOk) {
   let i = 0;
   let quote = null;
+  let sawCode = false;
+  const stack = [];
   while (i < line.length) {
     const c = line[i];
     if (quote) {
@@ -596,29 +600,73 @@ function scanShellLine(line, lineNo, queue, findings, file) {
     }
     if (c === '\'' || c === '"' || c === '`') {
       quote = c;
+      sawCode = true;
       i += 1;
       continue;
     }
-    if (c === '#' && line[i - 1] !== '$' && !(line[i - 2] === '$' && line[i - 1] === '{')) {
+    if (c === ' ' || c === '\t' || c === '\r') {
+      i += 1;
+      continue;
+    }
+    if (c === '}' && stack[stack.length - 1] === 'param') {
+      stack.pop();
+      sawCode = true;
+      i += 1;
+      continue;
+    }
+    if (c === ')' && stack[stack.length - 1] === 'arith' && line[i + 1] === ')') {
+      stack.pop();
+      sawCode = true;
+      i += 2;
+      continue;
+    }
+    if (c === ')' && stack[stack.length - 1] === 'cmd') {
+      stack.pop();
+      sawCode = true;
+      i += 1;
+      continue;
+    }
+    if (c === '$' && line[i + 1] === '{') {
+      stack.push('param');
+      sawCode = true;
+      i += 2;
+      continue;
+    }
+    if (c === '$' && line[i + 1] === '(') {
+      stack.push(line[i + 2] === '(' ? 'arith' : 'cmd');
+      sawCode = true;
+      i += line[i + 2] === '(' ? 3 : 2;
+      continue;
+    }
+    const inCode = stack.length === 0 || stack[stack.length - 1] === 'cmd';
+    if (c === '#' && inCode && line[i - 1] !== '$') {
       const text = line.slice(i + 1);
-      if (!isAllowed(text, false)) {
+      if (!isAllowed(text, headerOk)) {
         findings.push({ file, line: lineNo, column: i + 1, message: FIX });
       }
-      return;
+      return sawCode;
     }
-    if (c === '<' && line[i + 1] === '<') {
+    if (c === '<' && line[i + 1] === '<' && inCode) {
+      if (line[i + 2] === '<') {
+        sawCode = true;
+        i += 3;
+        continue;
+      }
       const m = /^<<-?\s*(?:'([^']*)'|"([^"]*)"|\\?([A-Za-z_][A-Za-z0-9_]*))/.exec(line.slice(i));
       if (m && (m[1] !== undefined || m[2] !== undefined || m[3] !== undefined)) {
         queue.push({
           term: m[1] ?? m[2] ?? m[3],
           stripTabs: line.slice(i, i + 3) === '<<-',
         });
+        sawCode = true;
         i += m[0].length;
         continue;
       }
     }
+    sawCode = true;
     i += 1;
   }
+  return sawCode;
 }
 
 function shiftFindings(findings, source, bodyAt) {

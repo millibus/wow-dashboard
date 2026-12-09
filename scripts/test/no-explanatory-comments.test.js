@@ -51,7 +51,14 @@ test('license headers, shebangs, directives, and non-comments are allowed', () =
     ['a.js', 'const x = 1; // eslint-disable-line no-unused-vars\n'],
     ['a.js', '// @ts-expect-error fixture has no types\nconst x = notDeclared;\n'],
     ['a.js', '/* istanbul ignore next */\nfunction f() {}\n'],
+    ['a.sh', '#!/usr/bin/env bash\n# Copyright 2026 Deaths Edge\n# SPDX-License-Identifier: MIT\necho ok\n'],
     ['a.sh', '#!/usr/bin/env bash\n# shellcheck disable=SC2086\necho $x\n'],
+    ['a.sh', 'base=${name#pattern}\n'],
+    ['a.sh', 'base=${name##pattern}\n'],
+    ['a.sh', 'len=${#name}\n'],
+    ['a.sh', 'hex=$((16#ff))\n'],
+    ['a.sh', 'shifted=$((n<<shift))\necho ok\n'],
+    ['a.sh', 'cat <<< EOF\necho kept\n'],
     ['a.sh', '# noqa\n'],
     ['a.sh', '# type: ignore\n'],
     ['a.html', '<!-- build-start -->\n<div></div>\n<!-- build-end -->\n'],
@@ -72,9 +79,27 @@ test('license headers, shebangs, directives, and non-comments are allowed', () =
 });
 
 test('a license line after code is still flagged', () => {
-  const findings = scanSource('a.js', 'const x = 1;\n// Copyright 2026\n');
-  assert.equal(findings.length, 1);
-  assert.equal(findings[0].line, 2);
+  const js = scanSource('a.js', 'const x = 1;\n// Copyright 2026\n');
+  assert.equal(js.length, 1);
+  assert.equal(js[0].line, 2);
+  const sh = scanSource('a.sh', 'echo ok\n# Copyright 2026\n');
+  assert.equal(sh.length, 1);
+  assert.equal(sh[0].line, 2);
+});
+
+test('shell # and << that are syntax do not hide a later comment', () => {
+  const shift = scanSource('a.sh', 'shifted=$((n<<shift))\n# real comment\n');
+  assert.equal(shift.length, 1);
+  assert.equal(shift[0].line, 2);
+  const hereString = scanSource('a.sh', 'cat <<< EOF\n# real comment\n');
+  assert.equal(hereString.length, 1);
+  assert.equal(hereString[0].line, 2);
+  const afterHeredoc = scanSource('a.sh', 'cat <<EOF\n# body\nEOF\n# after\n');
+  assert.equal(afterHeredoc.length, 1);
+  assert.equal(afterHeredoc[0].line, 4);
+  const beside = scanSource('a.sh', 'base=${name#pattern} # explains the strip\n');
+  assert.equal(beside.length, 1);
+  assert.equal(beside[0].column, 22);
 });
 
 test('retired paths are not scanned', () => {
