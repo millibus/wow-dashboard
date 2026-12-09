@@ -100,8 +100,6 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   try {
     const res = await fetch(url, { ...options, signal: controller.signal });
     if (res.ok) return { res, data: await res.json() };
-    // Error handling only needs the status and headers. Release the unread body
-    // without making retries or reauthentication wait on it.
     res.body?.cancel().catch(() => {});
     return { res };
   } finally {
