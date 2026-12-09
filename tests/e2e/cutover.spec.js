@@ -28,12 +28,3 @@ test('the retired design previews forward to the site root', async ({ page }) =>
   await expect(page.getByRole('tablist', { name: 'Dashboard views' })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe('/');
 });
-
-test('the previous dashboard still works at /v1/ and links back to the new one', async ({ page }) => {
-  await page.goto('/v1/');
-  await expect(page.locator('#guild-stats')).toContainText('Members');
-  const back = page.getByRole('link', { name: /Open the new dashboard/ });
-  await back.click();
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('tablist', { name: 'Dashboard views' })).toBeVisible();
-});

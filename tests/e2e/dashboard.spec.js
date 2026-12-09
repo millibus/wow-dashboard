@@ -214,7 +214,7 @@ test.describe('degraded data', () => {
     await page.goto(ALL);
     await expect(page.locator('.empty-state')).toContainText('unavailable');
     await expect(page.locator('#stale-banner')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Open the previous dashboard' })).toHaveAttribute('href', /\/v1\/$/);
+    await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Refresh' })).toBeEnabled();
   });
 });

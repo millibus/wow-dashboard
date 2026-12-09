@@ -51,9 +51,6 @@ test('connected-realm members are fetched on their own realm and keyed by it', a
     assert.ok(r.stdout.includes('1 member(s) on connected realms'));
 
     assert.equal(roster.realm, 'Onyxia');
-    const legacy = JSON.parse(fs.readFileSync(path.join(outDir, 'guild-deaths-edge.json'), 'utf8'));
-    assert.equal(legacy.realm, 'Onyxia');
-    assert.equal(legacy.members.find(m => m.name === 'Farshore').realm, 'Thrall');
   } finally {
     oauth.server.close(); api.server.close();
     fs.rmSync(outDir, { recursive: true, force: true });

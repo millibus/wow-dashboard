@@ -7,7 +7,6 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 
 const { startFixtureApi, startFakeOauth, DEFAULT_FIXTURES } = require('./test/helpers/fixture-server');
-const { validateDir } = require('./validate-snapshot');
 const { validateV2Dir } = require('./validate-snapshot-v2');
 
 async function main() {
@@ -38,7 +37,7 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    const problems = [...validateDir(outDir), ...validateV2Dir(path.join(outDir, 'v2'))];
+    const problems = validateV2Dir(path.join(outDir, 'v2'));
     if (problems.length) {
       console.error(`verify-fixtures: ${problems.length} validation problem(s):`);
       for (const p of problems) console.error(`  - ${p}`);

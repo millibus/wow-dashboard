@@ -23,8 +23,6 @@ const v2 = require('./lib/snapshot-v2');
 const { validateV2Dir } = require('./validate-snapshot-v2');
 const { loadConfig } = require('./lib/config');
 
-try { require('dotenv').config({ path: path.join(__dirname, '..', 'api', '.env') }); } catch (_) {}
-
 const CONFIG = loadConfig();
 require('./lib/blizzard').setRegion(CONFIG.region);
 const GUILDS = Object.fromEntries(CONFIG.guilds.map(g => [g.slug, g]));
@@ -32,23 +30,6 @@ const GUILDS = Object.fromEntries(CONFIG.guilds.map(g => [g.slug, g]));
 const OUT_DIR = process.env.SNAPSHOT_OUT_DIR || path.join(__dirname, '..', 'docs', 'data');
 const OWNER_CONFIG = process.env.SNAPSHOT_TRACKED_PATH
   || path.join(__dirname, '..', 'config', 'tracked-characters.json');
-
-const { canonicalStringify, contentEquals } = require('./lib/canonical');
-function writeJson(filename, data) {
-  fs.mkdirSync(OUT_DIR, { recursive: true });
-  const filePath = path.join(OUT_DIR, filename);
-  if (filename !== 'generated-at.json') {
-    try {
-      if (contentEquals(JSON.parse(fs.readFileSync(filePath, 'utf8')), data)) {
-        console.log(`  ${filename} unchanged — not rewritten`);
-        return;
-      }
-    } catch (_) { }
-  }
-  fs.writeFileSync(filePath, canonicalStringify(data) + '\n');
-  const sizeKb = (fs.statSync(filePath).size / 1024).toFixed(1);
-  console.log(`  wrote ${filename} (${sizeKb} KB)`);
-}
 
 async function resolveCatalog(prev, warnings) {
   const cadenceMs = CONFIG.cadencesHours.catalog * 3600e3;
@@ -162,44 +143,6 @@ function titleCase(slug) {
   return String(slug).split('-').map(w => w ? w[0].toUpperCase() + w.slice(1) : w).join(' ');
 }
 
-function writeLegacy(slug, merged, guildName, faction, catalogTiers) {
-  const realmName = merged.roster.realm || titleCase(GUILDS[slug].realm);
-  const legacyMembers = [];
-  const memberRealm = new Map();
-  for (const summary of merged.roster.members) {
-    const key = v2.identityKey(summary);
-    const char = merged.characters.get(key);
-    if (!char) continue;
-    const d = char.detail;
-    memberRealm.set(summary.id, d.realm || realmName);
-    legacyMembers.push({
-      ...d,
-      realmSlug: summary.realmSlug,
-      equipment: Array.isArray(d.equipment) ? d.equipment : [],
-      stats: d.stats || {},
-      lifeStats: d.lifeStats || {},
-      rank: summary.rank,
-    });
-  }
-  writeJson(`guild-${slug}.json`, {
-    guild: guildName,
-    realm: realmName,
-    faction,
-    members: legacyMembers,
-    lastUpdated: new Date().toISOString(),
-  });
-  writeJson(`raid-${slug}.json`, {
-    tiers: catalogTiers,
-    members: merged.raids.members.map(r => ({ name: r.name, realm: memberRealm.get(r.id) || realmName, tiers: r.tiers })),
-  });
-  const legacyCollections = {};
-  for (const member of merged.roster.members) {
-    const col = merged.collections.get(v2.identityKey(member));
-    if (col) legacyCollections[`${member.name}|${member.realmSlug}`] = { pets: col.pets, mounts: col.mounts };
-  }
-  writeJson(`collections-${slug}.json`, legacyCollections);
-}
-
 function recordFailureCode(code) {
   if (process.env.GITHUB_OUTPUT) {
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `failure_code=${code}\n`);
@@ -265,7 +208,6 @@ async function main() {
       })(),
     },
   };
-  const legacyPlan = [];
   for (const slug of slugs) {
     const prevGuild = prev?.guilds?.[slug] || null;
     const withinCadence = kind => {
@@ -296,9 +238,6 @@ async function main() {
     }
 
     guildOutputs.guilds[slug] = merged;
-    if (merged.status !== 'unavailable') {
-      legacyPlan.push({ slug, merged, guildName: merged.roster.guild, faction: merged.roster.faction || GUILDS[slug].faction });
-    }
   }
   for (const w of warnings) console.log(`WARNING ${redact(w)}`);
 
@@ -320,11 +259,6 @@ async function main() {
   }
   v2.publishStaging(OUT_DIR, stagingDir);
   console.log(`\nV2 snapshot published: ${manifest.snapshotId} (${manifest.overallStatus}, ${Object.keys(manifest.files).length} files)`);
-
-  for (const { slug, merged, guildName, faction } of legacyPlan) {
-    writeLegacy(slug, merged, guildName, faction, catalog.tiers);
-  }
-  writeJson('generated-at.json', { ts: new Date().toISOString() });
 
   const fallbacks = getLifeStatFallbacks();
   if (fallbacks.length) {
