@@ -10,19 +10,17 @@ const { spawnSync } = require('node:child_process');
 const { DEFAULT_FIXTURES } = require('./helpers/fixture-server');
 const script = path.join(__dirname, '..', 'verify-fixtures.js');
 
-function fixturesWithNoCharacterDetails() {
+function fixturesWithForbiddenToken() {
   const fixtures = JSON.parse(fs.readFileSync(DEFAULT_FIXTURES, 'utf8'));
   const roster = fixtures['/data/wow/guild/onyxia/deaths-edge/roster'];
-  for (const { character } of roster.members) {
-    delete fixtures['/profile/wow/character/' + character.realm.slug + '/' + character.name.toLowerCase()];
-  }
+  roster.guild.name = 'Bearer leaked-token';
   return JSON.stringify(fixtures);
 }
 
 for (const { label, fixtures, message } of [
   { label: 'the pipeline fails', fixtures: '{}', message: /pipeline exited 1/ },
   { label: 'the fixtures cannot be parsed', fixtures: '[', message: /verify-fixtures:/ },
-  { label: 'the output is invalid', fixtures: fixturesWithNoCharacterDetails(), message: /validation problem/ },
+  { label: 'the output fails v2 validation', fixtures: fixturesWithForbiddenToken(), message: /SNAPSHOT_VALIDATION_FAILED|validation problem/ },
 ]) {
   test('fixture verification removes its temp directory when ' + label, t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-cleanup-test-'));

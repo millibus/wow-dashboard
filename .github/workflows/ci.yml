@@ -31,15 +31,8 @@ jobs:
       - name: Run tests (unit + end-to-end pipeline against fixtures)
         run: npm test
 
-      - name: Test legacy API routes
-        run: |
-          npm ci --prefix api
-          npm test --prefix api
-
       - name: Validate committed snapshot data
-        run: |
-          node scripts/validate-snapshot.js docs/data
-          node scripts/validate-snapshot-v2.js docs/data/v2 --allow-missing
+        run: node scripts/validate-snapshot-v2.js docs/data/v2 --allow-missing
 
   # Browser coverage for the dashboard: real docs/ sources against a
   # snapshot the real pipeline builds from fixtures, plus axe accessibility

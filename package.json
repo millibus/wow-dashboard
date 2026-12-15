@@ -5,7 +5,7 @@
   "scripts": {
     "test": "node --test scripts/test/*.test.js",
     "test:e2e": "playwright test",
-    "validate": "node scripts/validate-snapshot.js",
+    "validate": "node scripts/validate-snapshot-v2.js",
     "snapshot": "node scripts/build-snapshot.js",
     "capture-fixtures": "node scripts/capture-fixtures.js",
     "serve:e2e": "node tests/e2e/serve.js"
