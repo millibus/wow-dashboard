@@ -60,6 +60,13 @@ test('retired legacy paths (api/, docs/v1/, legacy docs/data/*.json) stay delete
     );
   }
 
+  const ci = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+  assert.doesNotMatch(
+    ci,
+    /--prefix(?:=|\s+)["']?(?:\.\/)?api(?:[/"'\s]|$)/m,
+    'CI must not install or test the retired Express API.',
+  );
+
   const dependabot = fs.readFileSync(path.join(REPO_ROOT, '.github', 'dependabot.yml'), 'utf8');
   assert.doesNotMatch(
     dependabot,
