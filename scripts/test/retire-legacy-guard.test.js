@@ -1,8 +1,4 @@
 'use strict';
-// Guard against reintroducing retired legacy code (api/, docs/v1/, legacy
-// docs/data/*.json files) or duplicating the guild list outside
-// config/dashboard-config.json. Runs automatically in `npm test` (CI + hourly
-// refresh).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
