@@ -14,14 +14,16 @@ concurrency:
   group: refresh-data
   cancel-in-progress: false
 
-permissions:
-  contents: write
-  issues: write
-
 jobs:
   refresh:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: write
+    outputs:
+      failure_code: ${{ steps.build.outputs.failure_code }}
+      validate_outcome: ${{ steps.validate.outcome }}
+      commit_outcome: ${{ steps.commit.outcome }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -37,6 +39,7 @@ jobs:
 
       - name: Build snapshot
         id: build
+        timeout-minutes: 15
         env:
           BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
           BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
@@ -49,6 +52,7 @@ jobs:
 
       - name: Commit snapshot if changed
         id: commit
+        timeout-minutes: 5
         run: |
           git config user.name 'wow-dashboard-bot'
           git config user.email 'wow-dashboard-bot@users.noreply.github.com'
@@ -61,37 +65,34 @@ jobs:
           # Another run may have pushed between checkout and now; rebase once.
           git push || (git pull --rebase origin "${GITHUB_REF_NAME}" && git push)
 
-      # If the first checkout failed, the alert scripts are missing; fetch them
-      # so a failed run can still open or update the incident issue.
-      - name: Check out alert scripts
-        if: failure()
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
+  # Separate from refresh so a job timeout or cancellation still has a runner
+  # that can open or close the incident issue.
+  alert:
+    needs: refresh
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
 
       - name: Report pipeline failure
-        if: failure()
+        if: needs.refresh.result == 'failure' || needs.refresh.result == 'cancelled'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          BUILD_FAILURE_CODE: ${{ steps.build.outputs.failure_code }}
-          VALIDATE_OUTCOME: ${{ steps.validate.outcome }}
-          COMMIT_OUTCOME: ${{ steps.commit.outcome }}
+          FAILURE_CODE: >-
+            ${{ needs.refresh.outputs.failure_code
+             || (needs.refresh.outputs.commit_outcome == 'failure' && 'COMMIT_FAILED')
+             || (needs.refresh.outputs.validate_outcome == 'failure' && 'SNAPSHOT_VALIDATION_FAILED')
+             || 'BUILD_FAILED' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          if [ -n "${BUILD_FAILURE_CODE}" ]; then
-            export FAILURE_CODE="${BUILD_FAILURE_CODE}"
-          elif [ "${COMMIT_OUTCOME}" = "failure" ]; then
-            export FAILURE_CODE="COMMIT_FAILED"
-          elif [ "${VALIDATE_OUTCOME}" = "failure" ]; then
-            export FAILURE_CODE="SNAPSHOT_VALIDATION_FAILED"
-          else
-            export FAILURE_CODE="BUILD_FAILED"
-          fi
-          bash .github/scripts/report-failure.sh
+        run: bash .github/scripts/report-failure.sh
 
       - name: Close incident on recovery
-        if: success()
+        if: needs.refresh.result == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

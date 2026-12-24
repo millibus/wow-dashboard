@@ -8,13 +8,11 @@ Dashboard for the Deaths Edge (Horde) and Riot Act (Alliance) guilds on Onyxia-U
 
 ```
 GitHub Actions, hourly (.github/workflows/refresh-data.yml)
-  refresh ─ contents:write, issues:write
-            scripts/build-snapshot.js ──► Blizzard API (OAuth)
+  refresh ─ contents:write ─► scripts/build-snapshot.js ──► Blizzard API (OAuth)
                                 │
                                 └─► docs/data/v2/**      transactional V2 snapshot
                                 validate → commit if changed
-                                on failure: one deduplicated incident issue
-                                on recovery: close that issue
+  alert   ─ issues:write  ──► one deduplicated incident issue on failure, auto-closed on recovery
 
 Browser: docs/ (ES modules) reads docs/data/v2/ — no API calls at runtime.
 ```
