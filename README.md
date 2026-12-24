@@ -8,13 +8,13 @@ Dashboard for the Deaths Edge (Horde) and Riot Act (Alliance) guilds on Onyxia-U
 
 ```
 GitHub Actions, hourly (.github/workflows/refresh-data.yml)
-  build   ─ contents:read ─► scripts/build-snapshot.js ──► Blizzard API (OAuth)
+  refresh ─ contents:write, issues:write
+            scripts/build-snapshot.js ──► Blizzard API (OAuth)
                                 │
                                 └─► docs/data/v2/**      transactional V2 snapshot
-                                validate → upload as artifact
-  commit  ─ contents:write ─► commits the validated artifact
-  deploy  ─ pages:write   ──► deploys the exact artifact (once Pages source = GitHub Actions)
-  alert   ─ issues:write  ──► one deduplicated incident issue on failure, auto-closed on recovery
+                                validate → commit if changed
+                                on failure: one deduplicated incident issue
+                                on recovery: close that issue
 
 Browser: docs/ (ES modules) reads docs/data/v2/ — no API calls at runtime.
 ```
@@ -65,7 +65,7 @@ gh workflow run refresh-data.yml -R millibus/wow-dashboard
 
 ### Repo settings (one-time, cannot be automated)
 
-- **Settings → Pages → Source → GitHub Actions.** Until then the `deploy` job prints a notice and skips; the site keeps serving from the branch.
+- **Settings → Pages → Source → Deploy from a branch → `main` / `/docs`.** The hourly refresh commits the snapshot; Pages publishes that branch.
 
 ### Local development
 
@@ -98,7 +98,7 @@ The committed fixtures are hand-written. Once credentials work, run **Actions �
 | `HTTP_5xx` | Blizzard incident | Check the API forums; wait |
 | `SNAPSHOT_VALIDATION_FAILED` | Built data failed the schema gate | Open the (sanitized) run log |
 | `SANITY_*` in the manifest | Roster shrank past the guard | If the change is real, re-run with the `sanity_override` input |
-| `COMMIT_FAILED` / `DEPLOY_FAILED` | Data was fine; push or Pages deploy failed | Next run retries; check Pages settings |
+| `COMMIT_FAILED` | Data was fine; the snapshot push failed | Next run retries |
 
 The issue closes itself on the next successful run.
 
@@ -108,4 +108,4 @@ The issue closes itself on the next successful run.
 
 The custom domain moved to GitHub Pages on September 26, 2026. The dashboard is served at the site root, and `/v2/` forwards to the root while preserving query strings and hashes. Cloudflare DNS has a DNS-only CNAME from `wow.nwpremier.net` to `millibus.github.io`; `docs/CNAME` preserves the custom domain on subsequent deployments.
 
-Pages currently publishes `main:/docs`. The hourly refresh and branch deployment are working; the workflow's separate artifact deployment remains inactive until the Pages source is changed to GitHub Actions.
+Pages currently publishes `main:/docs`. The hourly refresh commits updated snapshot files, and Pages publishes from that branch.
