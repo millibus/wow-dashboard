@@ -15,52 +15,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Build and validate with read-only permissions; the snapshot travels to the
-  # commit/deploy jobs as an artifact so only they need write scopes.
-  build:
+  refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    outputs:
-      failure_code: ${{ steps.build.outputs.failure_code }}
-    steps:
-      - uses: actions/checkout@v5
-
-      # No install step on purpose: the pipeline and its tests are
-      # dependency-free, and this is the job that holds the Blizzard secrets.
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-
-      - name: Run tests
-        run: npm test
-
-      - name: Build snapshot
-        id: build
-        env:
-          BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
-          BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
-          SNAPSHOT_SANITY_OVERRIDE: ${{ inputs.sanity_override && '1' || '' }}
-        run: node scripts/build-snapshot.js
-
-      - name: Validate snapshot
-        run: node scripts/validate-snapshot-v2.js docs/data/v2
-
-      - name: Upload snapshot artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: snapshot-data
-          path: docs/data
-          retention-days: 1
-          if-no-files-found: error
-
-  commit:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     permissions:
       contents: write
+    outputs:
+      failure_code: ${{ steps.build.outputs.failure_code }}
+      validate_outcome: ${{ steps.validate.outcome }}
+      commit_outcome: ${{ steps.commit.outcome }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -68,18 +31,28 @@ jobs:
           # another run pushed between checkout and push.
           fetch-depth: 50
 
-      # Artifact extraction cannot represent deletions (e.g. a removed
-      # member's V2 files) — replace the tree so the artifact is authoritative.
-      - name: Clear previous snapshot tree
-        run: rm -rf docs/data && mkdir -p docs/data
-
-      - name: Download validated snapshot
-        uses: actions/download-artifact@v4
+      # No install step on purpose: the pipeline is dependency-free.
+      # Unit tests run in ci.yml on code changes, not on this hourly job.
+      - uses: actions/setup-node@v5
         with:
-          name: snapshot-data
-          path: docs/data
+          node-version: '24'
+
+      - name: Build snapshot
+        id: build
+        timeout-minutes: 15
+        env:
+          BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+          BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+          SNAPSHOT_SANITY_OVERRIDE: ${{ inputs.sanity_override && '1' || '' }}
+        run: node scripts/build-snapshot.js
+
+      - name: Validate snapshot
+        id: validate
+        run: node scripts/validate-snapshot-v2.js docs/data/v2
 
       - name: Commit snapshot if changed
+        id: commit
+        timeout-minutes: 5
         run: |
           git config user.name 'wow-dashboard-bot'
           git config user.email 'wow-dashboard-bot@users.noreply.github.com'
@@ -92,62 +65,10 @@ jobs:
           # Another run may have pushed between checkout and now; rebase once.
           git push || (git pull --rebase origin "${GITHUB_REF_NAME}" && git push)
 
-  # Deploys the exact validated artifact. No-ops (with a notice) until the
-  # repository's Pages source is switched to "GitHub Actions" in Settings →
-  # Pages — a user-gated change; until then the site keeps serving from the
-  # branch as before.
-  deploy:
-    needs: [build, commit]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Check Pages source mode
-        id: pages
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          mode=$(gh api "repos/${GH_REPO}/pages" --jq .build_type 2>/dev/null || echo "unknown")
-          echo "mode=${mode}" >> "$GITHUB_OUTPUT"
-          if [ "$mode" != "workflow" ]; then
-            echo "Pages source is '${mode}', not 'workflow' — skipping deploy." \
-                 "Flip Settings → Pages → Source to 'GitHub Actions' to enable atomic deploys."
-          fi
-
-      - uses: actions/checkout@v5
-        if: steps.pages.outputs.mode == 'workflow'
-
-      - name: Clear previous snapshot tree
-        if: steps.pages.outputs.mode == 'workflow'
-        run: rm -rf docs/data && mkdir -p docs/data
-
-      - name: Download validated snapshot
-        if: steps.pages.outputs.mode == 'workflow'
-        uses: actions/download-artifact@v4
-        with:
-          name: snapshot-data
-          path: docs/data
-
-      - name: Upload Pages artifact
-        if: steps.pages.outputs.mode == 'workflow'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: docs
-
-      - name: Deploy to GitHub Pages
-        if: steps.pages.outputs.mode == 'workflow'
-        id: deployment
-        uses: actions/deploy-pages@v4
-
+  # Separate from refresh so a job timeout or cancellation still has a runner
+  # that can open or close the incident issue.
   alert:
-    needs: [build, commit, deploy]
+    needs: refresh
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -157,22 +78,21 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # The fingerprint names the stage that failed, so a push conflict or a
-      # Pages deploy error files as itself rather than as UNKNOWN.
       - name: Report pipeline failure
-        if: needs.build.result == 'failure' || needs.commit.result == 'failure' || needs.deploy.result == 'failure'
+        if: needs.refresh.result == 'failure' || needs.refresh.result == 'cancelled'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           FAILURE_CODE: >-
-            ${{ needs.build.result == 'failure' && (needs.build.outputs.failure_code || 'BUILD_FAILED')
-             || needs.commit.result == 'failure' && 'COMMIT_FAILED'
-             || 'DEPLOY_FAILED' }}
+            ${{ needs.refresh.outputs.failure_code
+             || (needs.refresh.outputs.commit_outcome == 'failure' && 'COMMIT_FAILED')
+             || (needs.refresh.outputs.validate_outcome == 'failure' && 'SNAPSHOT_VALIDATION_FAILED')
+             || 'BUILD_FAILED' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: bash .github/scripts/report-failure.sh
 
       - name: Close incident on recovery
-        if: needs.build.result == 'success' && needs.commit.result == 'success' && needs.deploy.result == 'success'
+        if: needs.refresh.result == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
