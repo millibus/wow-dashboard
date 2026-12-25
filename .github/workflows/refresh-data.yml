@@ -29,7 +29,7 @@ jobs:
 
       # No install step on purpose: the pipeline and its tests are
       # dependency-free, and this is the job that holds the Blizzard secrets.
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
 
