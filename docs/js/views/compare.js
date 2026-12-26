@@ -63,7 +63,7 @@ function render(dialog, members, files, state, statusText) {
   clear(dialog);
   const body = el('div', { class: 'detail-body sheet compare-body' });
   const closeBtn = el('button', {
-    class: 'dialog-close', type: 'button', autofocus: true, 'aria-label': 'Close comparison',
+    class: 'dialog-close', type: 'button', autofocus: true, 'aria-label': 'Back, close comparison',
     onclick: () => dialog.close(),
   }, el('span', { 'aria-hidden': 'true', text: '←' }), el('span', { text: 'Back' }));
   body.append(el('div', { class: 'sheet-bar' }, closeBtn));
