@@ -45,11 +45,13 @@ const server = http.createServer((req, res) => {
     res.end('not found');
     return;
   }
+  const body = fs.readFileSync(file);
   res.writeHead(200, {
     'content-type': TYPES[path.extname(file)] || 'application/octet-stream',
+    'content-length': body.length,
     'cache-control': 'no-cache',
   });
-  fs.createReadStream(file).pipe(res);
+  res.end(body);
 });
 
 server.listen(PORT, () => console.log(`e2e server on http://127.0.0.1:${PORT}`));

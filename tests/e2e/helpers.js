@@ -15,9 +15,19 @@ async function blockFonts(page) {
   await page.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, route => route.abort());
 }
 
+async function stubExternal(page) {
+  await blockFonts(page);
+  await stubRenders(page);
+}
+
 function overflowsSideways(page) {
   return page.evaluate(() =>
     document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
 }
 
-module.exports = { stubRenders, blockFonts, overflowsSideways };
+function settleLayout(page) {
+  return page.evaluate(() =>
+    new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+module.exports = { stubRenders, blockFonts, stubExternal, overflowsSideways, settleLayout };

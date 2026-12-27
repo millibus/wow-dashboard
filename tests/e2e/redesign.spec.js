@@ -1,17 +1,14 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { stubRenders, blockFonts, overflowsSideways } = require('./helpers');
+const { stubRenders, stubExternal, overflowsSideways, settleLayout } = require('./helpers');
 
 const ALL = '/?guild=deaths-edge&scope=all';
 
-test.beforeEach(async ({ page }) => {
-  await blockFonts(page);
-  await stubRenders(page);
-});
+test.beforeEach(async ({ page }) => { await stubExternal(page); });
 
 test.describe('game switch', () => {
-  test('Retail is the default and Forever is one press away', async ({ page }) => {
+  test('Retail is default, Forever is one press away, and Back/Forward move between games', async ({ page }) => {
     await page.goto(ALL);
     const retail = page.getByRole('button', { name: 'Retail', exact: true });
     const forever = page.getByRole('button', { name: 'Forever', exact: true });
@@ -27,22 +24,37 @@ test.describe('game switch', () => {
     await expect(page.getByRole('heading', { name: 'Coming soon' })).toBeVisible();
     await expect(page.locator('.char-card')).toHaveCount(0);
 
+    await page.goBack();
+    await expect(page.locator('html')).toHaveAttribute('data-game', 'retail');
+    await expect(page.locator('.char-card')).toHaveCount(4);
+    await page.goForward();
+    await expect(page.locator('html')).toHaveAttribute('data-game', 'forever');
+    await expect(page.getByRole('heading', { name: 'Coming soon' })).toBeVisible();
+
     await retail.click();
     await expect(page).not.toHaveURL(/game=/);
     await expect(page.locator('html')).toHaveAttribute('data-game', 'retail');
     await expect(page.locator('.char-card')).toHaveCount(4);
   });
 
-  test('?game=forever and ?game=retail are deep links', async ({ page }) => {
+  test('?game=forever and ?game=retail are deep links and preserve guild and view on round-trip', async ({ page }) => {
     await page.goto('/?game=forever');
     await expect(page.locator('html')).toHaveAttribute('data-game', 'forever');
     await expect(page.getByRole('heading', { name: 'Coming soon' })).toBeVisible();
     await expect(page).toHaveTitle(/Forever/);
 
-    await page.goto('/?game=retail&guild=riot-act');
+    await page.goto('/?game=retail&guild=riot-act&tab=leaderboard&metric=quests');
     await expect(page.locator('html')).toHaveAttribute('data-game', 'retail');
     await expect(page.locator('#guild-title')).toHaveText('Riot Act');
-    await expect(page.locator('.char-card').first()).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Leaderboard' })).toHaveAttribute('aria-selected', 'true');
+
+    await page.getByRole('button', { name: 'Forever', exact: true }).click();
+    await expect(page).toHaveURL(/game=forever/);
+    await expect(page).toHaveURL(/guild=riot-act/);
+    await page.getByRole('button', { name: 'Back to Retail' }).click();
+    await expect(page.locator('#guild-title')).toHaveText('Riot Act');
+    await expect(page.getByRole('tab', { name: 'Leaderboard' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page).toHaveURL(/metric=quests/);
   });
 
   test('the game is set before first paint, so a Forever link never flashes Retail', async ({ page }) => {
@@ -54,48 +66,18 @@ test.describe('game switch', () => {
     release();
     await expect(page.getByRole('heading', { name: 'Coming soon' })).toBeVisible();
   });
-
-  test('Back and Forward move between the games', async ({ page }) => {
-    await page.goto(ALL);
-    await page.getByRole('button', { name: 'Forever', exact: true }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-game', 'forever');
-    await page.goBack();
-    await expect(page.locator('html')).toHaveAttribute('data-game', 'retail');
-    await expect(page.locator('.char-card')).toHaveCount(4);
-    await page.goForward();
-    await expect(page.locator('html')).toHaveAttribute('data-game', 'forever');
-    await expect(page.getByRole('heading', { name: 'Coming soon' })).toBeVisible();
-  });
-
-  test('switching to Forever and back keeps the guild and the view', async ({ page }) => {
-    await page.goto('/?guild=riot-act&tab=leaderboard&metric=quests');
-    await page.getByRole('button', { name: 'Forever', exact: true }).click();
-    await expect(page).toHaveURL(/game=forever/);
-    await expect(page).toHaveURL(/guild=riot-act/);
-    await page.getByRole('button', { name: 'Back to Retail' }).click();
-    await expect(page.locator('#guild-title')).toHaveText('Riot Act');
-    await expect(page.getByRole('tab', { name: 'Leaderboard' })).toHaveAttribute('aria-selected', 'true');
-    await expect(page).toHaveURL(/metric=quests/);
-  });
 });
 
 test.describe('Forever (coming soon)', () => {
-  test('is a designed state with no characters, no sample data and no dates', async ({ page }) => {
+  test('is a designed state hiding Retail chrome, character art, sample data, and dates', async ({ page }) => {
+    const renders = [];
+    page.on('request', req => { if (/render\.worldofwarcraft\.com/.test(req.url())) renders.push(req.url()); });
+    const rosterLoaded = page.waitForResponse(r => r.url().includes('/data/v2/guilds/'));
     await page.goto('/?game=forever&guild=deaths-edge');
     await expect(page.locator('#stage')).toHaveClass(/is-forever/);
     await expect(page.locator('#guild-title')).toHaveText('Forever');
-    await expect(page.locator('#view')).toContainText('There is no Forever guild so far');
-    const text = await page.locator('body').innerText();
-    for (const name of ['Decillin', 'Revän', 'Farshore', "Kel'thar"]) expect(text).not.toContain(name);
-    expect(text).not.toMatch(/sample/i);
-    expect(text).not.toMatch(/\b20\d\d\b/);
-    expect(text).not.toMatch(/\b(january|february|march|april|may|june|july|august|september|october|november|december)\b/i);
-    await expect(page.locator('.fig, .char-card, .lb-table, .matrix')).toHaveCount(0);
-  });
-
-  test('hides the Retail-only chrome: tabs, guild switch, freshness, toolbar', async ({ page }) => {
-    await page.goto('/?game=forever');
     await expect(page.getByRole('heading', { name: 'Coming soon' })).toBeVisible();
+    await expect(page.locator('#view')).toContainText('There is no Forever guild so far');
     await expect(page.locator('#tabs')).toBeHidden();
     await expect(page.locator('#bottom-nav')).toBeHidden();
     await expect(page.locator('#guild-switcher')).toBeHidden();
@@ -103,14 +85,14 @@ test.describe('Forever (coming soon)', () => {
     await expect(page.locator('#refresh')).toBeHidden();
     await expect(page.locator('#search')).toBeHidden();
     await expect(page.locator('#stale-banner')).toBeHidden();
-  });
-
-  test('loads none of the character art', async ({ page }) => {
-    const renders = [];
-    page.on('request', req => { if (/render\.worldofwarcraft\.com/.test(req.url())) renders.push(req.url()); });
-    await page.goto('/?game=forever');
-    await expect(page.getByRole('heading', { name: 'Coming soon' })).toBeVisible();
-    await page.waitForTimeout(400);
+    const text = await page.locator('body').innerText();
+    for (const name of ['Decillin', 'Revän', 'Farshore', "Kel'thar"]) expect(text).not.toContain(name);
+    expect(text).not.toMatch(/sample/i);
+    expect(text).not.toMatch(/\b20\d\d\b/);
+    expect(text).not.toMatch(/\b(january|february|march|april|may|june|july|august|september|october|november|december)\b/i);
+    await expect(page.locator('.fig, .char-card, .lb-table, .matrix')).toHaveCount(0);
+    await rosterLoaded;
+    await settleLayout(page);
     expect(renders).toEqual([]);
   });
 
@@ -154,14 +136,14 @@ test.describe('readiness is retired', () => {
     expect(await page.evaluate(() => document.querySelectorAll('[class*="risk"], [class*="readiness"]').length)).toBe(0);
   });
 
-  test('the readiness module is gone', async ({ page }) => {
-    const res = await page.request.get('/js/views/readiness.js');
+  test('the readiness module is gone', async ({ request }) => {
+    const res = await request.get('/js/views/readiness.js');
     expect(res.status()).toBe(404);
   });
 });
 
 test.describe('the stage', () => {
-  test('lines the guild up by level, then item level, and captions the front row', async ({ page }) => {
+  test('lines the guild up, captions front row across the seam, and figures open the sheet', async ({ page }) => {
     await page.goto(ALL);
     await expect(page.locator('#stage')).toHaveClass(/is-full/);
     await expect(page.locator('.fig.is-loaded')).toHaveCount(4);
@@ -169,10 +151,24 @@ test.describe('the stage', () => {
     await expect(page.locator('#stage-captions .cap', { hasText: 'Decillin' }).locator('.cap-sub')).toHaveText('Level 90 · ilvl 209');
     await expect(page.locator('#stage-captions .cap', { hasText: 'Farshore' }).locator('.cap-sub')).toHaveText('Level 85');
     await expect(page.locator('.stage-legend')).toContainText('highest level, then item level');
-  });
 
-  test('every figure is a labelled button that opens the sheet, with explicit image dimensions', async ({ page }) => {
-    await page.goto(ALL);
+    const stage = await page.locator('#stage').boundingBox();
+    const frontFig = await page.locator('.fig.fig-r0').first().boundingBox();
+    const seam = stage.y + stage.height;
+    expect(frontFig.y).toBeLessThan(seam);
+    expect(frontFig.y + frontFig.height).toBeGreaterThan(seam);
+    const caps = await page.locator('#stage-captions').boundingBox();
+    expect(caps.y).toBeGreaterThanOrEqual(seam - 1);
+
+    const imgs = page.locator('.roster-grid .arch img');
+    await expect(imgs).toHaveCount(4);
+    for (const img of await imgs.all()) {
+      await expect(img).toHaveAttribute('loading', 'lazy');
+      await expect(img).toHaveAttribute('decoding', 'async');
+      await expect(img).toHaveAttribute('width', /\d+/);
+      await expect(img).toHaveAttribute('height', /\d+/);
+    }
+
     const fig = page.getByRole('button', { name: /^Decillin, level 90/ });
     await expect(fig).toBeVisible();
     const img = fig.locator('img');
@@ -235,8 +231,9 @@ test.describe('the stage', () => {
       const onRequest = req => { if (/main-raw\.png/.test(req.url())) urls.add(req.url()); };
       page.on('request', onRequest);
       await page.goto(ALL);
-      await expect(page.locator('.fig.is-loaded').first()).toBeVisible();
-      await page.waitForTimeout(300);
+      await expect(page.locator('.fig').first()).toBeVisible();
+      await expect(page.locator('.fig:not(.is-loaded)')).toHaveCount(0);
+      await settleLayout(page);
       page.off('request', onRequest);
       return urls.size;
     };
@@ -340,23 +337,31 @@ test.describe('honest data', () => {
     await page.getByRole('tab', { name: 'Roster' }).click();
     await expect(page.locator('#stats')).toContainText('Highest level so far: 88 of 90');
   });
-
-  test('roster portraits are lazy, async-decoded and sized', async ({ page }) => {
-    await page.goto(ALL);
-    const imgs = page.locator('.roster-grid .arch img');
-    await expect(imgs).toHaveCount(4);
-    for (const img of await imgs.all()) {
-      await expect(img).toHaveAttribute('loading', 'lazy');
-      await expect(img).toHaveAttribute('decoding', 'async');
-      await expect(img).toHaveAttribute('width', /\d+/);
-      await expect(img).toHaveAttribute('height', /\d+/);
-    }
-  });
 });
 
 test.describe('keyboard focus survives a re-render', () => {
-  test('filter controls keep focus after they change the list', async ({ page }) => {
+  test('interactive controls show focus rings and keep focus across filter, tab, and guild changes', async ({ page }) => {
     await page.goto(ALL);
+    await expect(page.locator('.char-card').first()).toBeVisible();
+    for (const locator of [
+      page.getByRole('button', { name: 'Forever', exact: true }),
+      page.getByRole('button', { name: 'Riot Act', exact: true }),
+      page.getByRole('tab', { name: 'Roster' }),
+      page.getByRole('button', { name: /^Everyone/ }),
+      page.locator('.char-card').first(),
+      page.locator('.fig').first(),
+    ]) {
+      await locator.focus();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      const ring = await locator.evaluate(node => {
+        const s = getComputedStyle(node);
+        return { style: s.outlineStyle, width: parseFloat(s.outlineWidth) };
+      });
+      expect(ring.style).not.toBe('none');
+      expect(ring.width).toBeGreaterThanOrEqual(2);
+    }
+
     const drawer = page.getByRole('button', { name: 'Class, race, level' });
     await drawer.focus();
     await page.keyboard.press('Enter');
@@ -374,10 +379,7 @@ test.describe('keyboard focus survives a re-render', () => {
     await scope.focus();
     await page.keyboard.press('Enter');
     await expect(scope).toBeFocused();
-  });
 
-  test('tabs, the guild switch and view filters keep focus', async ({ page }) => {
-    await page.goto(ALL);
     const tab = page.getByRole('tab', { name: 'Leaderboard' });
     await tab.click();
     await expect(tab).toBeFocused();
@@ -411,49 +413,39 @@ test.describe('keyboard focus survives a re-render', () => {
     await expect(page.locator('.char-card')).toHaveCount(4);
     await expect(page.locator('#view')).toBeFocused();
   });
-
-  test('every interactive control shows a focus ring', async ({ page }) => {
-    await page.goto(ALL);
-    await expect(page.locator('.char-card').first()).toBeVisible();
-    for (const locator of [
-      page.getByRole('button', { name: 'Forever', exact: true }),
-      page.getByRole('button', { name: 'Riot Act', exact: true }),
-      page.getByRole('tab', { name: 'Roster' }),
-      page.getByRole('button', { name: /^Everyone/ }),
-      page.locator('.char-card').first(),
-      page.locator('.fig').first(),
-    ]) {
-      await locator.focus();
-      await page.keyboard.press('Shift+Tab');
-      await page.keyboard.press('Tab');
-      const ring = await locator.evaluate(node => {
-        const s = getComputedStyle(node);
-        return { style: s.outlineStyle, width: parseFloat(s.outlineWidth) };
-      });
-      expect(ring.style).not.toBe('none');
-      expect(ring.width).toBeGreaterThanOrEqual(2);
-    }
-  });
 });
 
 test.describe('layout', () => {
-  const ROUTES = [
-    ['roster', ALL, '.roster-grid'],
-    ['roster with filters open', `${ALL}&classes=Death+Knight`, '#filter-panel:not([hidden])'],
-    ['leaderboard', `${ALL}&tab=leaderboard&metric=quests`, '.lb-table'],
-    ['raids', `${ALL}&tab=raids`, '.matrix'],
-    ['collections', `${ALL}&tab=collections`, '.collection-grid'],
-    ['character sheet', `${ALL}&char=us-onyxia-207690001`, '#detail-dialog[open] .gear-table'],
-    ['compare', `${ALL}&compare=us-onyxia-207690001,us-onyxia-207690003`, '#compare-dialog[open] tbody tr'],
-    ['Forever', '/?game=forever', '.forever'],
+  const VIEWPORTS = [[390, 844], [769, 1024], [820, 1180], [900, 800], [1440, 900]];
+  const ROUTE_GROUPS = [
+    ['roster views', [
+      ['roster', ALL, '.roster-grid'],
+      ['roster with filters open', `${ALL}&classes=Death+Knight`, '#filter-panel:not([hidden])'],
+    ]],
+    ['leaderboard and raids', [
+      ['leaderboard', `${ALL}&tab=leaderboard&metric=quests`, '.lb-table'],
+      ['raids', `${ALL}&tab=raids`, '.matrix'],
+    ]],
+    ['collections and Forever', [
+      ['collections', `${ALL}&tab=collections`, '.collection-grid'],
+      ['Forever', '/?game=forever', '.forever'],
+    ]],
+    ['dialogs', [
+      ['character sheet', `${ALL}&char=us-onyxia-207690001`, '#detail-dialog[open] .gear-table'],
+      ['compare', `${ALL}&compare=us-onyxia-207690001,us-onyxia-207690003`, '#compare-dialog[open] tbody tr'],
+    ]],
   ];
-  for (const [width, height] of [[390, 844], [769, 1024], [820, 1180], [900, 800], [1440, 900]]) {
-    test(`nothing scrolls sideways at ${width}px`, async ({ page }) => {
-      await page.setViewportSize({ width, height });
-      for (const [name, url, ready] of ROUTES) {
+  for (const [group, routes] of ROUTE_GROUPS) {
+    test(`nothing scrolls sideways across viewports on ${group}`, async ({ page }) => {
+      for (const [name, url, ready] of routes) {
+        await page.setViewportSize({ width: VIEWPORTS[0][0], height: VIEWPORTS[0][1] });
         await page.goto(url);
         await page.waitForSelector(ready);
-        expect(await overflowsSideways(page), `${name} at ${width}px`).toBe(false);
+        for (const [width, height] of VIEWPORTS) {
+          await page.setViewportSize({ width, height });
+          await settleLayout(page);
+          expect(await overflowsSideways(page), `${name} at ${width}px`).toBe(false);
+        }
       }
     });
   }
@@ -469,10 +461,12 @@ test.describe('layout', () => {
       }));
       await route.fulfill({ response: res, body: JSON.stringify(roster) });
     });
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto(ALL);
+    await expect(page.locator('.char-card')).toHaveCount(48);
     for (const width of [320, 360, 390, 820, 1440]) {
       await page.setViewportSize({ width, height: 844 });
-      await page.goto(ALL);
-      await expect(page.locator('.char-card')).toHaveCount(48);
+      await settleLayout(page);
       expect(await overflowsSideways(page), `${width}px`).toBe(false);
     }
   });
@@ -487,18 +481,6 @@ test.describe('layout', () => {
     expect(row.y + row.height).toBeLessThanOrEqual(nav.y);
     const stage = await page.locator('#stage').boundingBox();
     expect(stage.height).toBeGreaterThanOrEqual(280);
-  });
-
-  test('the front row stands across the seam between the stage and the page', async ({ page }) => {
-    await page.goto(ALL);
-    await expect(page.locator('.fig.is-loaded')).toHaveCount(4);
-    const stage = await page.locator('#stage').boundingBox();
-    const fig = await page.locator('.fig.fig-r0').first().boundingBox();
-    const seam = stage.y + stage.height;
-    expect(fig.y).toBeLessThan(seam);
-    expect(fig.y + fig.height).toBeGreaterThan(seam);
-    const caps = await page.locator('#stage-captions').boundingBox();
-    expect(caps.y).toBeGreaterThanOrEqual(seam - 1);
   });
 });
 
@@ -518,8 +500,8 @@ test.describe('pre-release QA fixes', () => {
   });
 
   test('item level only breaks ties between characters at the level cap', async ({ page }) => {
-    await page.goto(ALL);
-    await expect(page.locator('.char-card').first()).toBeVisible();
+    await page.route('/_unit.html', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' }));
+    await page.goto('/_unit.html');
     const out = await page.evaluate(async () => {
       const { levelOrder } = await import('/js/views/roster.js');
       const m = (name, level, ilvl, lastLogin) => ({ name, level, ilvl, lastLogin });
@@ -565,6 +547,8 @@ test.describe('pre-release QA fixes', () => {
   test('a slow first roster response cannot overwrite a newer snapshot', async ({ page }) => {
     let releaseOld;
     const heldOld = new Promise(resolve => { releaseOld = resolve; });
+    let markOldStarted;
+    const oldStarted = new Promise(resolve => { markOldStarted = resolve; });
     let rosterCalls = 0;
     let newer = false;
     await page.route('**/data/v2/manifest.json*', async route => {
@@ -578,17 +562,25 @@ test.describe('pre-release QA fixes', () => {
     await page.route('**/data/v2/guilds/deaths-edge.json*', async route => {
       const call = ++rosterCalls;
       const roster = await (await route.fetch()).json();
-      if (call === 1) { await heldOld; await route.fulfill({ json: roster }); return; }
+      if (call === 1) {
+        markOldStarted();
+        await heldOld;
+        await route.fulfill({ json: roster });
+        return;
+      }
       roster.members[0].name = 'Newername';
       await route.fulfill({ json: roster });
     });
     await page.goto(ALL);
+    await oldStarted;
     await expect(page.locator('#refresh')).toBeEnabled();
     newer = true;
     await page.locator('#refresh').click();
     await expect(page.locator('.char-card', { hasText: 'Newername' })).toBeVisible();
+    const staleResponse = page.waitForResponse(r => r.url().includes('/data/v2/guilds/deaths-edge.json'));
     releaseOld();
-    await page.waitForTimeout(400);
+    await staleResponse;
+    await settleLayout(page);
     await expect(page.locator('.char-card', { hasText: 'Newername' })).toBeVisible();
   });
 

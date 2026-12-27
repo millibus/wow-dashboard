@@ -1,13 +1,9 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
+const { stubExternal } = require('./helpers');
 
-const { stubRenders, blockFonts } = require('./helpers');
-
-test.beforeEach(async ({ page }) => {
-  await blockFonts(page);
-  await stubRenders(page);
-});
+test.beforeEach(async ({ page }) => { await stubExternal(page); });
 
 test('the site root is the dashboard', async ({ page }) => {
   await page.goto('/');

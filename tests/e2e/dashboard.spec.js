@@ -1,18 +1,19 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { stubRenders } = require('./helpers');
+const { stubExternal } = require('./helpers');
 
 const ALL = '/?guild=deaths-edge&scope=all';
 
-test.beforeEach(async ({ page }) => { await stubRenders(page); });
+test.beforeEach(async ({ page }) => { await stubExternal(page); });
 
 test.describe('roster', () => {
-  test('lists every guild member, highest level first', async ({ page }) => {
+  test('lists every guild member highest level first with fresh snapshot status', async ({ page }) => {
     await page.goto('/?guild=deaths-edge');
     await expect(page.locator('.char-card')).toHaveCount(4);
-    const names = await page.locator('.char-name').allTextContents();
-    expect(names).toEqual(['Decillin', 'Farshore', 'Revän', "Kel'thar"]);
+    await expect(page.locator('.char-name')).toHaveText(['Decillin', 'Farshore', 'Revän', "Kel'thar"]);
+    await expect(page.locator('#freshness')).toHaveClass(/is-fresh/);
+    await expect(page.locator('#stale-banner')).toBeHidden();
   });
 
   test('the seen-lately scope is a filter, never the default', async ({ page }) => {
@@ -24,7 +25,7 @@ test.describe('roster', () => {
     await expect(page).not.toHaveURL(/scope=/);
   });
 
-  test('search and class filters narrow the list', async ({ page }) => {
+  test('search, class filters, and sorting narrow and reorder the list through the URL', async ({ page }) => {
     await page.goto(ALL);
     await page.fill('#search', 'warlock');
     await expect(page.locator('.char-card')).toHaveCount(1);
@@ -33,32 +34,25 @@ test.describe('roster', () => {
     await page.getByRole('button', { name: 'Class, race, level' }).click();
     await page.getByRole('button', { name: 'Death Knight', exact: true }).click();
     await expect(page.locator('.char-name')).toHaveText('Decillin');
-  });
+    await page.getByRole('button', { name: 'Death Knight', exact: true }).click();
+    await expect(page.locator('.char-card')).toHaveCount(4);
 
-  test('sorting by name reorders the list and round-trips through the URL', async ({ page }) => {
-    await page.goto(ALL);
     await page.selectOption('#sort', 'name');
     await expect(page).toHaveURL(/sort=name/);
-    expect(await page.locator('.char-name').allTextContents())
-      .toEqual(['Decillin', 'Farshore', "Kel'thar", 'Revän']);
+    await expect(page.locator('.char-name')).toHaveText(['Decillin', 'Farshore', "Kel'thar", 'Revän']);
     await page.goto(`${ALL}&sort=ilvl`);
     await expect(page.locator('.char-name').first()).toHaveText('Decillin');
     await expect(page.locator('#sort')).toHaveValue('level');
   });
-
-  test('freshness pill reports a fresh snapshot and no stale banner', async ({ page }) => {
-    await page.goto(ALL);
-    await expect(page.locator('#freshness')).toHaveClass(/is-fresh/);
-    await expect(page.locator('#stale-banner')).toBeHidden();
-  });
 });
 
 test.describe('character detail', () => {
-  test('opens, lists gear, and restores focus on close', async ({ page }) => {
+  test('opens, lists gear, restores focus on close, and survives a deep-linked reload', async ({ page }) => {
     await page.goto(ALL);
     await page.locator('.char-card', { hasText: 'Decillin' }).click();
     const dialog = page.locator('#detail-dialog');
     await expect(dialog).toHaveAttribute('open', '');
+    await expect(page).toHaveURL(/char=us-onyxia-207690001/);
     await expect(page.locator('.detail-title')).toHaveText('Decillin');
     await expect(page.locator('.detail-ilvl b')).toHaveText('209');
     await expect(page.locator('.gear-table tbody tr').nth(2)).toBeVisible();
@@ -70,10 +64,7 @@ test.describe('character detail', () => {
     await page.keyboard.press('Escape');
     await expect(dialog).not.toHaveAttribute('open', '');
     expect(await page.evaluate(() => document.activeElement?.className || '')).toContain('char-card');
-  });
 
-  test('is deep-linkable and survives a reload', async ({ page }) => {
-    await page.goto(ALL);
     await page.locator('.char-card', { hasText: 'Decillin' }).click();
     await expect(page).toHaveURL(/char=us-onyxia-207690001/);
     await page.reload();
@@ -82,7 +73,7 @@ test.describe('character detail', () => {
 });
 
 test.describe('leaderboard', () => {
-  test('ranks item level only among characters at the level cap, and switches metric', async ({ page }) => {
+  test('ranks capped item level, switches metrics, and never renders unknown values as zero', async ({ page }) => {
     await page.goto(`${ALL}&tab=leaderboard`);
     const firstRow = page.locator('.lb-table tbody tr').first();
     await expect(firstRow).toContainText('Decillin');
@@ -94,17 +85,18 @@ test.describe('leaderboard', () => {
     await expect(page).toHaveURL(/metric=deaths/);
     await expect(page.locator('.lb-table tbody tr').first()).toContainText('123');
     expect(await page.locator('.lb-table tbody tr').count()).toBeGreaterThan(1);
-  });
 
-  test('renders unknown values as an em dash, never zero', async ({ page }) => {
-    await page.goto(`${ALL}&tab=leaderboard&metric=quests`);
+    await page.getByRole('button', { name: 'Quests', exact: true }).click();
+    await expect(page).toHaveURL(/metric=quests/);
+    await expect(page.locator('.lb-table tbody .num').first()).toBeVisible();
     const cells = await page.locator('.lb-table tbody .num').allTextContents();
+    expect(cells.length).toBeGreaterThan(0);
     for (const cell of cells) expect(cell === '0').toBe(false);
   });
 });
 
 test.describe('raids', () => {
-  test('builds the boss matrix from the discovered catalog', async ({ page }) => {
+  test('builds the boss matrix from the discovered catalog and switches difficulty', async ({ page }) => {
     await page.goto(`${ALL}&tab=raids`);
     await expect(page.locator('.tier-title h3')).toHaveText('Liberation of Undermine');
     await expect(page.locator('.matrix thead th')).toHaveCount(3);
@@ -112,6 +104,12 @@ test.describe('raids', () => {
     const vexieCell = page.locator('.matrix tbody tr').first().locator('.matrix-cell').first();
     await expect(vexieCell).toHaveText('4');
     await expect(vexieCell).toHaveClass(/is-killed/);
+
+    await page.getByRole('button', { name: 'Heroic', exact: true }).click();
+    await expect(page).toHaveURL(/diff=heroic/);
+    const cells = page.locator('.matrix tbody tr').first().locator('.matrix-cell');
+    await expect(cells.first()).toHaveText('1');
+    await expect(cells.nth(1)).toHaveText('—');
   });
 
   test('a raid nobody has a kill in shows its encounters, not a grid of dashes', async ({ page }) => {
@@ -128,66 +126,54 @@ test.describe('raids', () => {
     await expect(page.locator('.matrix')).toHaveCount(0);
     await expect(page.locator('.tier-meter-value b')).toHaveText(['0', '0', '0']);
   });
-
-  test('difficulty switch changes the kill counts shown', async ({ page }) => {
-    await page.goto(`${ALL}&tab=raids`);
-    await page.getByRole('button', { name: 'Heroic', exact: true }).click();
-    await expect(page).toHaveURL(/diff=heroic/);
-    const cells = page.locator('.matrix tbody tr').first().locator('.matrix-cell');
-    await expect(cells.first()).toHaveText('1');
-    await expect(cells.nth(1)).toHaveText('—');
-  });
 });
 
 test.describe('collections', () => {
-  test('loads one character at a time and filters by rarity', async ({ page }) => {
+  test('loads one character at a time, filters by rarity, and switches between pets and mounts', async ({ page }) => {
     await page.goto(`${ALL}&tab=collections`);
     await expect(page.locator('.collection-item')).toHaveCount(2);
     await page.getByRole('button', { name: 'Epic' }).click();
     await expect(page.locator('.collection-item')).toHaveCount(1);
     await expect(page.locator('.collection-name')).toHaveText('Anubisath Idol');
-  });
 
-  test('switches between pets and mounts', async ({ page }) => {
-    await page.goto(`${ALL}&tab=collections`);
     await page.getByRole('button', { name: 'Mounts' }).click();
     await expect(page).toHaveURL(/kind=mounts/);
     await expect(page.locator('.collection-name').first()).toHaveText('Invincible');
   });
 
   test('a slow index shows loading, never "nothing was published"', async ({ page }) => {
+    let release;
+    const gate = new Promise(r => { release = r; });
     await page.route('**/collections/deaths-edge/index.json*', async route => {
-      await new Promise(r => setTimeout(r, 1200));
+      await gate;
       await route.continue();
     });
-    await page.goto(`${ALL}&tab=collections`);
+    await page.goto(`${ALL}&tab=collections`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.empty-state')).toContainText('Loading collections');
     await expect(page.locator('.empty-state')).not.toContainText('No collection data');
+    release();
     await expect(page.locator('.collection-item').first()).toBeVisible();
   });
 });
 
 test.describe('navigation', () => {
-  test('back and forward restore the previous view', async ({ page }) => {
-    await page.goto(ALL);
-    await page.getByRole('tab', { name: 'Raids' }).click();
-    await expect(page.locator('.tier-head')).toBeVisible();
-    await page.goBack();
-    await expect(page.locator('.roster-grid')).toBeVisible();
-    await page.goForward();
-    await expect(page.locator('.tier-head')).toBeVisible();
-  });
-
-  test('arrow keys move between tabs', async ({ page }) => {
+  test('arrow keys, history back/forward, and guild switching update the view cleanly', async ({ page }) => {
     await page.goto(ALL);
     await page.getByRole('tab', { name: 'Roster' }).focus();
     await page.keyboard.press('ArrowRight');
     await expect(page.getByRole('tab', { name: 'Leaderboard' })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('tab', { name: 'Leaderboard' })).toBeFocused();
-  });
 
-  test('switching guild clears the previous guild data', async ({ page }) => {
-    await page.goto(`${ALL}&tab=raids`);
+    await page.getByRole('tab', { name: 'Raids' }).click();
+    await expect(page.locator('.tier-head')).toBeVisible();
+    await page.goBack();
+    await expect(page.locator('.lb-table')).toBeVisible();
+    await page.goBack();
+    await expect(page.locator('.roster-grid')).toBeVisible();
+    await page.goForward();
+    await page.goForward();
+    await expect(page.locator('.tier-head')).toBeVisible();
+
     await page.getByRole('button', { name: 'Riot Act' }).click();
     await expect(page).toHaveURL(/guild=riot-act/);
     await expect(page.locator('#guild-title')).toContainText('Riot');
