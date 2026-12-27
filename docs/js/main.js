@@ -1,16 +1,13 @@
 import { el, clear, icon } from './dom.js';
-import { fetchManifest, fetchSnapshotFile, checkForUpdates, identityKey } from './api.js';
+import { fetchManifest, fetchSnapshotFile, getCachedSnapshotFile, checkForUpdates, identityKey } from './api.js';
 import { getState, setState, subscribe } from './state.js';
 import { readUrl, syncUrl, normalizeUrl, onPopstate } from './router.js';
 import { renderFreshness, renderStaleBanner } from './views/banner.js';
-import { renderFilters, renderLead, renderRoster, filterMembers, activeFilterCount } from './views/roster.js';
-import { renderLeaderboardFilters, renderLeaderboard } from './views/leaderboard.js';
-import { renderRaidFilters, renderRaids } from './views/raids.js';
-import { renderCollectionFilters, renderCollections, ensureCollection } from './views/collections.js';
-import { setupDialog, openDetail } from './views/detail.js';
-import { setupCompareDialog, openCompare } from './views/compare.js';
+import {
+  renderFilters, renderLead, renderRoster, filterMembers, activeFilterCount,
+  getMemberByKey, isRosterMounted, syncRosterCompare,
+} from './views/roster.js';
 import { renderStage, fitPoster } from './views/stage.js';
-import { renderForever } from './views/forever.js';
 import { TABS, AUTO_REFRESH } from './config.js';
 
 const $ = id => document.getElementById(id);
@@ -58,6 +55,40 @@ const VIEW_TITLES = {
   collections: 'Collections',
 };
 
+const VIEW_LOADERS = {
+  leaderboard: () => import('./views/leaderboard.js'),
+  raids: () => import('./views/raids.js'),
+  collections: () => import('./views/collections.js'),
+  forever: () => import('./views/forever.js'),
+  detail: () => import('./views/detail.js'),
+  compare: () => import('./views/compare.js'),
+};
+
+const viewModules = {};
+const viewPromises = {};
+let detailSetupDone = false;
+let compareSetupDone = false;
+
+function loadViewModule(name) {
+  if (viewModules[name]) return Promise.resolve(viewModules[name]);
+  if (!viewPromises[name]) {
+    viewPromises[name] = VIEW_LOADERS[name]().then(mod => {
+      viewModules[name] = mod;
+      return mod;
+    }).catch(err => {
+      delete viewPromises[name];
+      throw err;
+    });
+  }
+  return viewPromises[name];
+}
+
+function requestViewModule(name, onReady) {
+  if (viewModules[name]) return viewModules[name];
+  loadViewModule(name).then(onReady).catch(() => {});
+  return null;
+}
+
 function guildList(manifest) {
   const fromConfig = manifest?.config?.guilds;
   if (Array.isArray(fromConfig) && fromConfig.length) return fromConfig.map(g => g.slug);
@@ -76,7 +107,6 @@ function factionOf(state, slug = state.guild) {
   return f === 'horde' || f === 'alliance' ? f : null;
 }
 
-
 const inflight = new Map();
 function once(key, fn) {
   if (inflight.has(key)) return inflight.get(key);
@@ -86,12 +116,18 @@ function once(key, fn) {
 }
 
 function loadRoster(slug) {
-  setState({ roster: null, loadError: null });
   const { manifest } = getState();
+  const rel = `guilds/${slug}.json`;
+  const cached = getCachedSnapshotFile(manifest, rel);
+  if (cached !== undefined) {
+    setState({ roster: cached, loadError: null });
+    return Promise.resolve();
+  }
+  setState({ roster: null, loadError: null });
   const current = () => getState().guild === slug && getState().manifest === manifest;
   return once(`roster:${slug}:${manifest?.snapshotId}`, async () => {
     try {
-      const roster = await fetchSnapshotFile(manifest, `guilds/${slug}.json`);
+      const roster = await fetchSnapshotFile(manifest, rel);
       if (!current()) return;
       setState({ roster });
     } catch (err) {
@@ -105,9 +141,20 @@ function loadRaids(slug) {
   const state = getState();
   if (state.raids && state.raids.slug === slug) return Promise.resolve();
   const { manifest } = state;
+  const raidsRel = `raids/${slug}.json`;
+  const cachedRaids = getCachedSnapshotFile(manifest, raidsRel);
+  const cachedCatalog = state.catalog !== undefined
+    ? state.catalog
+    : getCachedSnapshotFile(manifest, 'raid-catalog.json');
+  if (cachedRaids !== undefined && cachedCatalog !== undefined) {
+    const tiers = cachedCatalog?.tiers || [];
+    const tierId = tiers.some(t => t.id === state.tierId) ? state.tierId : (tiers[0]?.id ?? null);
+    setState({ raids: cachedRaids ? { ...cachedRaids, slug } : null, catalog: cachedCatalog ?? null, tierId });
+    return Promise.resolve();
+  }
   return once(`raids:${slug}:${manifest.snapshotId}`, async () => {
     const [raids, catalog] = await Promise.all([
-      fetchSnapshotFile(manifest, `raids/${slug}.json`).catch(() => null),
+      fetchSnapshotFile(manifest, raidsRel).catch(() => null),
       state.catalog !== undefined
         ? Promise.resolve(state.catalog)
         : fetchSnapshotFile(manifest, 'raid-catalog.json').catch(() => null),
@@ -123,8 +170,16 @@ function loadCollectionsIndex(slug) {
   const state = getState();
   if (state.collectionsIndex && state.collectionsIndex.slug === slug) return Promise.resolve();
   const { manifest } = state;
+  const rel = `collections/${slug}/index.json`;
+  const cached = getCachedSnapshotFile(manifest, rel);
+  if (cached !== undefined) {
+    const keys = Object.keys(cached.characters || {});
+    const collectionKey = keys.includes(state.collectionKey) ? state.collectionKey : (keys[0] || null);
+    setState({ collectionsIndex: { ...cached, slug }, collectionKey });
+    return Promise.resolve();
+  }
   return once(`collections:${slug}:${manifest.snapshotId}`, async () => {
-    const index = await fetchSnapshotFile(manifest, `collections/${slug}/index.json`)
+    const index = await fetchSnapshotFile(manifest, rel)
       .catch(() => ({ characters: {} }));
     if (getState().guild !== slug || getState().manifest !== manifest) return;
     const keys = Object.keys(index.characters || {});
@@ -137,11 +192,20 @@ function ensureTabData(state) {
   if (state.game !== 'retail' || !state.guild || !state.manifest) return;
   if (state.tab === 'raids') loadRaids(state.guild);
   if (state.tab === 'collections') {
-    if (!state.collectionsIndex || state.collectionsIndex.slug !== state.guild) loadCollectionsIndex(state.guild);
-    else ensureCollection(state, setState);
+    if (!state.collectionsIndex || state.collectionsIndex.slug !== state.guild) {
+      loadCollectionsIndex(state.guild);
+    } else {
+      const mod = requestViewModule('collections', () => {
+        const cur = getState();
+        if (cur.game === 'retail' && cur.tab === 'collections') {
+          ensureTabData(cur);
+          renderViewWithFocus(cur, ['collectionsIndex']);
+        }
+      });
+      if (mod) mod.ensureCollection(state, setState);
+    }
   }
 }
-
 
 function focusToken() {
   const active = document.activeElement;
@@ -159,7 +223,6 @@ function restoreFocus(token) {
   else if (token.inView) ui.view.focus({ preventScroll: true });
 }
 
-
 function renderGameSwitch(state) {
   ui.root.dataset.game = state.game;
   for (const btn of ui.gameSwitch.querySelectorAll('button')) {
@@ -173,7 +236,7 @@ function renderSwitcher(state) {
   ui.switcher.hidden = slugs.length < 2 || state.game !== 'retail';
   for (const slug of slugs) {
     const faction = factionOf(state, slug);
-    ui.switcher.append(el('button', {
+    ui.switcher.appendChild(el('button', {
       type: 'button', class: faction ? `guild-btn is-${faction}` : 'guild-btn',
       'aria-pressed': String(slug === state.guild),
       dataset: { fk: `guild:${slug}` },
@@ -188,7 +251,7 @@ function setPoster(text) {
   clear(ui.title);
   text.split(/\s+/).filter(Boolean).forEach((word, i) => {
     if (i) ui.title.append(' ');
-    ui.title.append(el('span', { text: word }));
+    ui.title.appendChild(el('span', { text: word }));
   });
 }
 
@@ -217,10 +280,15 @@ function renderHeaderText(state) {
   document.title = `${name || 'Guild'} — guild roster`;
 }
 
+let lastThemeKey = null;
+const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+
 function syncThemeColor() {
-  const meta = document.querySelector('meta[name="theme-color"]');
+  const key = `${ui.root.dataset.game || ''}:${ui.root.dataset.faction || ''}`;
+  if (key === lastThemeKey) return;
+  lastThemeKey = key;
   const color = getComputedStyle(ui.root).getPropertyValue('--stage-0').trim();
-  if (meta && color) meta.setAttribute('content', color);
+  if (themeColorMeta && color) themeColorMeta.setAttribute('content', color);
 }
 
 function renderTabs(state) {
@@ -232,7 +300,7 @@ function renderTabs(state) {
   if (!retail) return;
   TABS.forEach((tab, i) => {
     const selected = state.tab === tab.id;
-    ui.tabs.append(el('button', {
+    ui.tabs.appendChild(el('button', {
       type: 'button', role: 'tab', id: `tab-${tab.id}`,
       'aria-selected': String(selected),
       'aria-controls': 'view',
@@ -247,7 +315,7 @@ function renderTabs(state) {
       dataset: { fk: `nav:${tab.id}` },
       onclick: () => setState({ tab: tab.id }),
     }, icon(NAV_ICONS[tab.id] || [], { size: 20 }), el('span', { text: tab.label }));
-    ui.bottomNav.append(btn);
+    ui.bottomNav.appendChild(btn);
   });
 }
 
@@ -259,7 +327,6 @@ function tabKeydown(e, index) {
   setState({ tab: next.id });
   document.getElementById(`tab-${next.id}`)?.focus();
 }
-
 
 const openSheet = member => setState({ detailKey: identityKey(member) });
 
@@ -313,7 +380,7 @@ function renderCompareBar(state) {
   clear(ui.compareBar);
   if (!active) return;
   const picked = state.compareKeys
-    .map(k => (state.roster?.members || []).find(m => identityKey(m) === k)?.name)
+    .map(k => getMemberByKey(state.roster, k)?.name)
     .filter(Boolean);
   const text = picked.length === 0 ? 'Compare: pick two characters.'
     : picked.length === 1 ? `Compare: ${picked[0]} selected — pick one more.`
@@ -327,10 +394,13 @@ function renderCompareBar(state) {
   );
 }
 
+let lastViewHeadTitle = undefined;
 function setViewHead(title) {
+  if (title === lastViewHeadTitle) return;
+  lastViewHeadTitle = title;
   clear(ui.viewHead);
   ui.viewHead.hidden = !title;
-  if (title) ui.viewHead.append(el('h2', { class: 'view-title', text: title }));
+  if (title) ui.viewHead.appendChild(el('h2', { class: 'view-title', text: title }));
 }
 
 function emptyBox(...children) {
@@ -340,7 +410,7 @@ function emptyBox(...children) {
 function renderUnavailable() {
   clear(ui.filters);
   clear(ui.view);
-  ui.view.append(emptyBox(
+  ui.view.appendChild(emptyBox(
     el('p', { class: 'empty-title', text: 'Dashboard data is unavailable right now.' }),
     el('p', { class: 'empty-hint', text: 'Try again in a moment, or check back after the next hourly refresh.' }),
     el('div', { class: 'empty-actions' },
@@ -349,25 +419,66 @@ function renderUnavailable() {
   ));
 }
 
-function renderView(state) {
+function renderViewWithFocus(state, changed) {
+  const focus = focusToken();
+  renderView(state, changed);
+  restoreFocus(focus);
+}
+
+const ROSTER_LEAD_KEYS = new Set(['manifest', 'game', 'guild', 'roster', 'tab', 'loadError', 'bootError']);
+const ROSTER_FILTER_KEYS = new Set([
+  'manifest', 'game', 'guild', 'roster', 'tab', 'loadError', 'bootError',
+  'scope', 'owners', 'classes', 'races', 'minLevel', 'filtersOpen',
+]);
+const ROSTER_LIST_KEYS = new Set([
+  'manifest', 'game', 'guild', 'roster', 'tab', 'loadError', 'bootError',
+  'search', 'sort', 'scope', 'owners', 'classes', 'races', 'minLevel',
+]);
+const COMPARE_ONLY_KEYS = new Set(['compareMode', 'compareKeys']);
+
+function anyIn(changed, keySet) {
+  if (!changed) return true;
+  for (let i = 0; i < changed.length; i += 1) if (keySet.has(changed[i])) return true;
+  return false;
+}
+
+function allIn(changed, keySet) {
+  if (!changed || !changed.length) return false;
+  for (let i = 0; i < changed.length; i += 1) if (!keySet.has(changed[i])) return false;
+  return true;
+}
+
+function renderView(state, changed = null) {
   const retail = state.game === 'retail';
   const isRoster = retail && state.tab === 'roster';
+  const prevTab = ui.view.dataset.tab;
+  const nextTab = retail ? state.tab : 'forever';
+  const tabChanged = prevTab !== nextTab;
+
   ui.toolbar.hidden = !isRoster;
   ui.stats.hidden = !isRoster;
   ui.resultCount.hidden = !isRoster;
   if (!isRoster) {
-    clear(ui.stats);
-    ui.resultCount.textContent = '';
+    if (ui.stats.childNodes.length) clear(ui.stats);
+    if (ui.resultCount.textContent) ui.resultCount.textContent = '';
   }
-  renderCompareBar(state);
-  ui.view.dataset.tab = retail ? state.tab : 'forever';
-  ui.filters.dataset.tab = ui.view.dataset.tab;
+  if (tabChanged || anyIn(changed, COMPARE_ONLY_KEYS) || anyIn(changed, ROSTER_LEAD_KEYS)) {
+    renderCompareBar(state);
+  }
+  ui.view.dataset.tab = nextTab;
+  ui.filters.dataset.tab = nextTab;
 
   if (!retail) {
     setViewHead(null);
     clear(ui.filters);
-    const names = guildList(state.manifest).map(titleFromSlug);
-    renderForever(ui.view, { guildNames: names, onRetail: () => switchGame('retail') });
+    const mod = requestViewModule('forever', () => {
+      const cur = getState();
+      if (cur.game === 'forever') renderViewWithFocus(cur, ['game']);
+    });
+    if (mod) {
+      const names = guildList(state.manifest).map(titleFromSlug);
+      mod.renderForever(ui.view, { guildNames: names, onRetail: () => switchGame('retail') });
+    }
     return;
   }
 
@@ -379,7 +490,7 @@ function renderView(state) {
     clear(ui.filters);
     clear(ui.view);
     clear(ui.stats);
-    ui.view.append(emptyBox(
+    ui.view.appendChild(emptyBox(
       el('p', { class: 'empty-title', text: 'The roster could not be loaded.' }),
       el('button', { class: 'btn', type: 'button', text: 'Try again', onclick: () => loadRoster(state.guild) }),
     ));
@@ -389,40 +500,90 @@ function renderView(state) {
     clear(ui.filters);
     clear(ui.view);
     clear(ui.stats);
-    ui.view.append(emptyBox(el('p', { class: 'empty-title', text: 'Loading roster…' })));
+    ui.view.appendChild(emptyBox(el('p', { class: 'empty-title', text: 'Loading roster…' })));
     return;
   }
 
   switch (state.tab) {
-    case 'leaderboard':
-      renderLeaderboardFilters(ui.filters, state, actions);
-      renderLeaderboard(ui.view, state, openSheet, actions);
-      break;
-    case 'raids':
-      renderRaidFilters(ui.filters, state, actions);
-      renderRaids(ui.view, state, openSheet);
-      break;
-    case 'collections':
-      renderCollectionFilters(ui.filters, state, actions);
-      renderCollections(ui.view, state);
-      break;
-    default: {
-      const filtered = filterMembers(state);
-      const total = (state.roster.members || []).length;
-      renderLead(ui.stats, state);
-      renderFilters(ui.filters, state, actions);
-      const narrowed = filtered.length !== total;
-      ui.resultCount.textContent = narrowed ? `Showing ${filtered.length} of ${total} characters` : '';
-      ui.resultCount.classList.toggle('is-empty', !narrowed);
-      renderRoster(ui.view, filtered, state, openMember, {
-        active: state.compareMode, selected: new Set(state.compareKeys),
-      }, {
-        hasFilters: hasRosterFilters(state),
-        onClearFilters: actions.clearFilters,
-        scope: state.scope,
-        total,
-        onShowAll: () => actions.setScope('all'),
+    case 'leaderboard': {
+      const mod = requestViewModule('leaderboard', () => {
+        const cur = getState();
+        if (cur.game === 'retail' && cur.tab === 'leaderboard') renderViewWithFocus(cur, ['tab']);
       });
+      if (!mod) {
+        clear(ui.filters);
+        clear(ui.view);
+        ui.view.appendChild(emptyBox(el('p', { class: 'empty-title', text: 'Loading leaderboard…' })));
+        return;
+      }
+      mod.renderLeaderboardFilters(ui.filters, state, actions);
+      mod.renderLeaderboard(ui.view, state, openSheet, actions);
+      break;
+    }
+    case 'raids': {
+      const mod = requestViewModule('raids', () => {
+        const cur = getState();
+        if (cur.game === 'retail' && cur.tab === 'raids') renderViewWithFocus(cur, ['tab']);
+      });
+      if (!mod) {
+        clear(ui.filters);
+        clear(ui.view);
+        ui.view.appendChild(emptyBox(el('p', { class: 'empty-title', text: 'Loading raids…' })));
+        return;
+      }
+      mod.renderRaidFilters(ui.filters, state, actions);
+      mod.renderRaids(ui.view, state, openSheet);
+      break;
+    }
+    case 'collections': {
+      const mod = requestViewModule('collections', () => {
+        const cur = getState();
+        if (cur.game === 'retail' && cur.tab === 'collections') {
+          ensureTabData(cur);
+          renderViewWithFocus(cur, ['tab']);
+        }
+      });
+      if (!mod) {
+        clear(ui.filters);
+        clear(ui.view);
+        ui.view.appendChild(emptyBox(el('p', { class: 'empty-title', text: 'Loading collections…' })));
+        return;
+      }
+      if (tabChanged || !ui.filters.childNodes.length || !changed || !allIn(changed, new Set(['collections']))) {
+        mod.renderCollectionFilters(ui.filters, state, actions);
+      }
+      mod.renderCollections(ui.view, state);
+      break;
+    }
+    default: {
+      if (tabChanged || !ui.stats.childNodes.length || anyIn(changed, ROSTER_LEAD_KEYS)) {
+        renderLead(ui.stats, state);
+      }
+      if (tabChanged || !ui.filters.childNodes.length || anyIn(changed, ROSTER_FILTER_KEYS)) {
+        renderFilters(ui.filters, state, actions);
+      }
+      const mounted = isRosterMounted(ui.view, state);
+      if (mounted && changed && allIn(changed, new Set(['filtersOpen']))) return;
+      if (mounted && changed && allIn(changed, COMPARE_ONLY_KEYS)) {
+        syncRosterCompare(ui.view, state);
+        return;
+      }
+      if (!mounted || tabChanged || anyIn(changed, ROSTER_LIST_KEYS) || anyIn(changed, COMPARE_ONLY_KEYS)) {
+        const filtered = filterMembers(state);
+        const total = (state.roster.members || []).length;
+        const narrowed = filtered.length !== total;
+        ui.resultCount.textContent = narrowed ? `Showing ${filtered.length} of ${total} characters` : '';
+        ui.resultCount.classList.toggle('is-empty', !narrowed);
+        renderRoster(ui.view, filtered, state, openMember, {
+          active: state.compareMode, selected: new Set(state.compareKeys),
+        }, {
+          hasFilters: hasRosterFilters(state),
+          onClearFilters: actions.clearFilters,
+          scope: state.scope,
+          total,
+          onShowAll: () => actions.setScope('all'),
+        });
+      }
     }
   }
 }
@@ -432,17 +593,30 @@ const stageUi = {
   rerenderStage: () => renderStage(stageUi, getState(), openSheet),
 };
 
-
 function syncDialog(state) {
   if (!state.detailKey || state.game !== 'retail') {
     if (ui.dialog.open) ui.dialog.close();
     return;
   }
-  const member = (state.roster?.members || []).find(m => identityKey(m) === state.detailKey);
+  const member = getMemberByKey(state.roster, state.detailKey);
   if (!member) return;
   const snap = state.manifest?.snapshotId || '';
   if (ui.dialog.dataset.key === state.detailKey && ui.dialog.open && ui.dialog.dataset.snap === snap) return;
-  openDetail(ui.dialog, member, state, { onOpen: openSheet });
+  const openWith = mod => {
+    if (!detailSetupDone) {
+      detailSetupDone = true;
+      mod.setupDialog(ui.dialog, () => {
+        if (getState().detailKey) setState({ detailKey: null });
+      });
+    }
+    const cur = getState();
+    if (cur.game !== 'retail' || cur.detailKey !== state.detailKey) return;
+    const curMember = getMemberByKey(cur.roster, cur.detailKey);
+    if (!curMember) return;
+    mod.openDetail(ui.dialog, curMember, cur, { onOpen: openSheet });
+  };
+  const mod = requestViewModule('detail', openWith);
+  if (mod) openWith(mod);
 }
 
 function syncCompareDialog(state) {
@@ -451,14 +625,29 @@ function syncCompareDialog(state) {
     if (ui.compareDialog.open) ui.compareDialog.close();
     return;
   }
-  const members = keys.map(k => (state.roster?.members || []).find(m => identityKey(m) === k));
+  const members = keys.map(k => getMemberByKey(state.roster, k));
   if (members.some(m => !m)) return;
   const snap = state.manifest?.snapshotId || '';
-  if (ui.compareDialog.open && ui.compareDialog.dataset.keys === keys.join(',')
+  const keysJoined = keys.join(',');
+  if (ui.compareDialog.open && ui.compareDialog.dataset.keys === keysJoined
     && ui.compareDialog.dataset.snap === snap) return;
-  openCompare(ui.compareDialog, members, state);
+  const openWith = mod => {
+    if (!compareSetupDone) {
+      compareSetupDone = true;
+      mod.setupCompareDialog(ui.compareDialog, () => {
+        if (getState().compareKeys.length === 2) setState({ compareKeys: [] });
+      });
+    }
+    const cur = getState();
+    const curKeys = cur.game === 'retail' && cur.tab === 'roster' && cur.compareMode ? cur.compareKeys : [];
+    if (curKeys.length < 2 || curKeys.join(',') !== keysJoined) return;
+    const curMembers = curKeys.map(k => getMemberByKey(cur.roster, k));
+    if (curMembers.some(m => !m)) return;
+    mod.openCompare(ui.compareDialog, curMembers, cur);
+  };
+  const mod = requestViewModule('compare', openWith);
+  if (mod) openWith(mod);
 }
-
 
 let refreshing = null;
 let lastCheckAt = 0;
@@ -546,7 +735,6 @@ function startAutoRefresh() {
   window.addEventListener('online', () => refresh());
 }
 
-
 function guildScopedReset() {
   return {
     detailKey: null, owners: new Set(), classes: new Set(), races: new Set(), minLevel: 0, search: '',
@@ -558,8 +746,14 @@ function guildScopedReset() {
 
 function switchGuild(slug) {
   if (slug === getState().guild) return;
-  setState({ guild: slug, ...guildScopedReset() });
+  const { manifest } = getState();
+  const cached = getCachedSnapshotFile(manifest, `guilds/${slug}.json`);
   ui.search.value = '';
+  if (cached !== undefined) {
+    setState({ guild: slug, ...guildScopedReset(), roster: cached, loadError: null });
+    return;
+  }
+  setState({ guild: slug, ...guildScopedReset() });
   loadRoster(slug);
 }
 
@@ -569,48 +763,66 @@ function switchGame(game) {
   window.scrollTo({ top: 0 });
 }
 
-function applyUrl(urlState, { load = false } = {}) {
-  const slugs = guildList(getState().manifest);
+function buildUrlPatch(urlState, manifest) {
+  const slugs = guildList(manifest);
   const guild = slugs.includes(urlState.guild) ? urlState.guild : slugs[0] || null;
   const guildChanged = guild !== getState().guild;
   const hasDrawerFilter = urlState.classes.size || urlState.races.size || urlState.owners.size || urlState.minLevel;
-  setState({
-    ...(guildChanged ? guildScopedReset() : {}),
-    game: urlState.game,
+  return {
     guild,
-    tab: TABS.some(t => t.id === urlState.tab) ? urlState.tab : 'roster',
-    detailKey: urlState.detailKey,
-    search: urlState.search,
-    sort: urlState.sort,
-    scope: urlState.scope,
-    owners: urlState.owners,
-    classes: urlState.classes,
-    races: urlState.races,
-    minLevel: urlState.minLevel,
-    ...(hasDrawerFilter ? { filtersOpen: true } : {}),
-    compareMode: urlState.compareMode,
-    compareKeys: urlState.compareKeys,
-    category: urlState.category,
-    tierId: urlState.tierId,
-    difficulty: ['normal', 'heroic', 'mythic'].includes(urlState.difficulty) ? urlState.difficulty : 'normal',
-    collectionKey: urlState.collectionKey,
-    collectionKind: urlState.collectionKind === 'mounts' ? 'mounts' : 'pets',
-    rarity: urlState.rarity,
-    favoritesOnly: urlState.favoritesOnly,
-  });
-  ui.search.value = urlState.search;
-  ui.sort.value = getState().sort;
-  if (guild && (load || guildChanged)) loadRoster(guild);
+    guildChanged,
+    patch: {
+      ...(guildChanged ? guildScopedReset() : {}),
+      game: urlState.game,
+      guild,
+      tab: TABS.some(t => t.id === urlState.tab) ? urlState.tab : 'roster',
+      detailKey: urlState.detailKey,
+      search: urlState.search,
+      sort: urlState.sort,
+      scope: urlState.scope,
+      owners: urlState.owners,
+      classes: urlState.classes,
+      races: urlState.races,
+      minLevel: urlState.minLevel,
+      ...(hasDrawerFilter ? { filtersOpen: true } : {}),
+      compareMode: urlState.compareMode,
+      compareKeys: urlState.compareKeys,
+      category: urlState.category,
+      tierId: urlState.tierId,
+      difficulty: ['normal', 'heroic', 'mythic'].includes(urlState.difficulty) ? urlState.difficulty : 'normal',
+      collectionKey: urlState.collectionKey,
+      collectionKind: urlState.collectionKind === 'mounts' ? 'mounts' : 'pets',
+      rarity: urlState.rarity,
+      favoritesOnly: urlState.favoritesOnly,
+    },
+  };
 }
 
-async function boot() {
-  setupDialog(ui.dialog, () => {
-    if (getState().detailKey) setState({ detailKey: null });
-  });
-  setupCompareDialog(ui.compareDialog, () => {
-    if (getState().compareKeys.length === 2) setState({ compareKeys: [] });
-  });
+function applyUrl(urlState, { load = false, extraPatch = null } = {}) {
+  const manifest = extraPatch?.manifest ?? getState().manifest;
+  const { guild, guildChanged, patch } = buildUrlPatch(urlState, manifest);
+  const combined = extraPatch ? { ...extraPatch, ...patch } : patch;
+  const cached = guild && (load || guildChanged) ? getCachedSnapshotFile(manifest, `guilds/${guild}.json`) : undefined;
+  if (cached !== undefined) {
+    combined.roster = cached;
+    combined.loadError = null;
+  }
+  setState(combined);
+  ui.search.value = urlState.search;
+  ui.sort.value = getState().sort;
+  if (guild && (load || guildChanged) && cached === undefined) loadRoster(guild);
+}
 
+const VIEW_KEYS = new Set([
+  'manifest', 'game', 'guild', 'roster', 'tab', 'loadError', 'bootError',
+  'search', 'sort', 'scope', 'owners', 'classes', 'races', 'minLevel', 'filtersOpen',
+  'compareMode', 'compareKeys',
+  'category',
+  'catalog', 'raids', 'tierId', 'difficulty',
+  'collectionsIndex', 'collectionKey', 'collectionKind', 'rarity', 'favoritesOnly', 'collections',
+]);
+
+async function boot() {
   ui.search.addEventListener('input', () => setState({ search: ui.search.value }));
   ui.sort.addEventListener('change', () => setState({ sort: ui.sort.value }));
   ui.compareToggle.addEventListener('click', () => {
@@ -637,16 +849,8 @@ async function boot() {
     }
     if (has('roster', 'guild', 'manifest', 'game')) { renderHeaderText(state); syncThemeColor(); }
     if (has('tab', 'game')) renderTabs(state);
-    const viewKeys = [
-      'manifest', 'game', 'guild', 'roster', 'tab', 'loadError', 'bootError',
-      'search', 'sort', 'scope', 'owners', 'classes', 'races', 'minLevel', 'filtersOpen',
-      'compareMode', 'compareKeys',
-      'category',
-      'catalog', 'raids', 'tierId', 'difficulty',
-      'collectionsIndex', 'collectionKey', 'collectionKind', 'rarity', 'favoritesOnly', 'collections',
-    ];
-    if (changed.some(k => viewKeys.includes(k))) renderView(state);
     if (has('manifest', 'game', 'guild', 'roster', 'tab')) renderStage(stageUi, state, openSheet);
+    if (anyIn(changed, VIEW_KEYS)) renderView(state, changed);
     restoreFocus(focus);
     ensureTabData(state);
     syncDialog(state);
@@ -654,13 +858,20 @@ async function boot() {
   });
 
   const initialUrl = readUrl();
+  if (initialUrl.game === 'forever') loadViewModule('forever').catch(() => {});
+  else if (initialUrl.tab && initialUrl.tab !== 'roster' && VIEW_LOADERS[initialUrl.tab]) {
+    loadViewModule(initialUrl.tab).catch(() => {});
+  }
+  if (initialUrl.detailKey) loadViewModule('detail').catch(() => {});
+  if (initialUrl.compareMode && initialUrl.compareKeys.length >= 2) loadViewModule('compare').catch(() => {});
+
   setState({ game: initialUrl.game });
   renderGameSwitch(getState());
   renderHeaderText(getState());
   syncThemeColor();
   renderTabs(getState());
-  renderView(getState());
   renderStage(stageUi, getState(), openSheet);
+  renderView(getState());
 
   let manifest = null;
   try {
@@ -674,7 +885,6 @@ async function boot() {
     return;
   }
 
-  setState({ manifest });
   ui.refresh.disabled = false;
   lastCheckAt = Date.now();
   startAutoRefresh();
@@ -683,7 +893,7 @@ async function boot() {
   applyUrl({
     ...initialUrl, game: pickedGame,
     detailKey: gameChanged ? null : initialUrl.detailKey,
-  }, { load: true });
+  }, { load: true, extraPatch: { manifest } });
   urlReady = true;
   if (gameChanged || !TABS.some(t => t.id === initialUrl.tab)) normalizeUrl(getState());
   document.fonts?.ready?.then(() => fitPoster(ui.stage, ui.title));

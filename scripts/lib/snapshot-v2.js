@@ -174,6 +174,7 @@ function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
   const collections = new Map();
   const collectionsIndex = { characters: {} };
   const raids = { members: [] };
+  const prevRaidsById = new Map((prevGuild?.raids?.members || []).map(r => [r.id, r]));
   let guildDegraded = false;
 
   for (const m of result.members) {
@@ -240,7 +241,7 @@ function mergeGuild(slug, result, prevGuild, ownerCfg, opts) {
     let raid = m.raid && !m.raid.error ? m.raid : null;
     let raidStatus = raid ? 'fresh' : 'unavailable';
     if (!raid && prevGuild?.raids && m.expensiveEligible) {
-      const prevRaid = (prevGuild.raids.members || []).find(r => r.id === m.id);
+      const prevRaid = prevRaidsById.get(m.id);
       if (prevRaid && !m.raidAttempted && reuse.raids) {
         raid = prevRaid; raidStatus = 'fresh'; counts.reusedWithinCadence += 1;
       } else if (prevRaid) {
@@ -306,12 +307,22 @@ function buildStaging(outRoot, guildOutputs) {
     const full = path.join(stagingDir, rel);
     fs.mkdirSync(path.dirname(full), { recursive: true });
     let buf = Buffer.from(canonicalStringify(data));
+    let written = data;
     try {
       const prevBuf = fs.readFileSync(path.join(prevRoot, rel));
-      if (contentEquals(JSON.parse(prevBuf.toString('utf8')), data)) buf = prevBuf;
+      if (prevBuf.equals(buf)) {
+        buf = prevBuf;
+      } else {
+        const prevObj = JSON.parse(prevBuf.toString('utf8'));
+        if (contentEquals(prevObj, data)) {
+          buf = prevBuf;
+          written = prevObj;
+        }
+      }
     } catch (_) { }
     fs.writeFileSync(full, buf);
     files[rel] = { sha256: sha256(buf), bytes: buf.length };
+    return written;
   };
 
   const startedAt = guildOutputs.startedAt;
@@ -321,8 +332,7 @@ function buildStaging(outRoot, guildOutputs) {
       manifestGuilds[slug] = { status: 'unavailable', errors: g.errors, counts: g.counts };
       continue;
     }
-    writeFile(`guilds/${slug}.json`, g.roster);
-    const stagedRoster = JSON.parse(fs.readFileSync(path.join(stagingDir, `guilds/${slug}.json`), 'utf8'));
+    const stagedRoster = writeFile(`guilds/${slug}.json`, g.roster);
     writeFile(`raids/${slug}.json`, g.raids);
     writeFile(`collections/${slug}/index.json`, g.collectionsIndex);
     for (const [key, char] of g.characters) writeFile(`characters/${slug}/${key}.json`, char);
