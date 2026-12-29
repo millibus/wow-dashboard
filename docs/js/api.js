@@ -1,14 +1,47 @@
 import { DATA_BASE, FRESHNESS } from './config.js';
 
+const snapshotBuckets = new Map();
+const inflightFiles = new Map();
+
+function bucketFor(snapshotId, create = false) {
+  if (!snapshotId) return null;
+  let bucket = snapshotBuckets.get(snapshotId);
+  if (bucket) {
+    snapshotBuckets.delete(snapshotId);
+    snapshotBuckets.set(snapshotId, bucket);
+    return bucket;
+  }
+  if (!create) return null;
+  bucket = new Map();
+  snapshotBuckets.set(snapshotId, bucket);
+  while (snapshotBuckets.size > 2) {
+    const oldest = snapshotBuckets.keys().next().value;
+    snapshotBuckets.delete(oldest);
+  }
+  return bucket;
+}
+
+export function getCachedSnapshotFile(manifest, rel) {
+  const bucket = bucketFor(manifest?.snapshotId);
+  return bucket && bucket.has(rel) ? bucket.get(rel) : undefined;
+}
+
 export async function fetchManifest() {
-  const res = await fetch(`${DATA_BASE}manifest.json`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`MANIFEST_HTTP_${res.status}`);
-  const manifest = await res.json();
+  let manifest;
+  if (typeof window !== 'undefined' && window.__bootManifest) {
+    const bootPromise = window.__bootManifest;
+    delete window.__bootManifest;
+    manifest = await bootPromise;
+  } else {
+    const res = await fetch(`${DATA_BASE}manifest.json`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`MANIFEST_HTTP_${res.status}`);
+    manifest = await res.json();
+  }
   if (manifest.schemaVersion !== 2) throw new Error('MANIFEST_SCHEMA_MISMATCH');
   return manifest;
 }
 
-export async function fetchSnapshotFile(manifest, rel) {
+async function fetchSnapshotFileUncached(manifest, rel) {
   const hash = manifest?.files?.[rel]?.sha256;
   if (hash) {
     const res = await fetch(`${DATA_BASE}${rel}?v=${hash.slice(0, 16)}`);
@@ -18,6 +51,26 @@ export async function fetchSnapshotFile(manifest, rel) {
   const res = await fetch(`${DATA_BASE}${rel}`, { cache: 'no-store' });
   if (!res.ok) throw new Error(`FILE_HTTP_${res.status}`);
   return res.json();
+}
+
+export async function fetchSnapshotFile(manifest, rel) {
+  const snap = manifest?.snapshotId || '';
+  if (snap) {
+    const cached = getCachedSnapshotFile(manifest, rel);
+    if (cached !== undefined) return cached;
+    const inflightKey = `${snap}\0${rel}`;
+    const existing = inflightFiles.get(inflightKey);
+    if (existing) return existing;
+    const p = fetchSnapshotFileUncached(manifest, rel).then(data => {
+      bucketFor(snap, true).set(rel, data);
+      return data;
+    }).finally(() => {
+      inflightFiles.delete(inflightKey);
+    });
+    inflightFiles.set(inflightKey, p);
+    return p;
+  }
+  return fetchSnapshotFileUncached(manifest, rel);
 }
 
 export async function checkForUpdates(current) {
