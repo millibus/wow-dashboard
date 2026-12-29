@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const EXPECTED_GUILDS = require('./lib/config').loadConfig().guilds.map(g => g.slug);
 const FORBIDDEN = [/authorization/i, /bearer /i, /client_secret/i, /access_token/i];
 const STATUSES = new Set(['fresh', 'degraded', 'carried_forward', 'unavailable']);
+const COMPONENT_STATES = new Set(['fresh', 'carried_forward', 'unavailable', 'not_tracked']);
 
 function walkJsonFiles(root) {
   const out = [];
@@ -49,18 +50,33 @@ function validateV2Dir(dir) {
     if (!manifest.guilds[slug]) err('manifest.json', `guild ${slug} missing from manifest`);
   }
 
+  const fileCache = new Map();
+  const readCachedBuf = rel => {
+    if (fileCache.has(rel)) return fileCache.get(rel);
+    const full = path.join(dir, rel);
+    if (!fs.existsSync(full)) {
+      fileCache.set(rel, null);
+      return null;
+    }
+    const buf = fs.readFileSync(full);
+    fileCache.set(rel, buf);
+    return buf;
+  };
+
   const listed = manifest.files || {};
   for (const [rel, meta] of Object.entries(listed)) {
     if (unsafeRel(rel)) { err(rel, 'manifest path escapes the snapshot directory'); continue; }
-    const full = path.join(dir, rel);
-    if (!fs.existsSync(full)) { err(rel, 'listed in manifest but missing'); continue; }
-    const buf = fs.readFileSync(full);
+    const buf = readCachedBuf(rel);
+    if (!buf) { err(rel, 'listed in manifest but missing'); continue; }
     if (crypto.createHash('sha256').update(buf).digest('hex') !== meta.sha256) err(rel, 'hash mismatch with manifest');
   }
+  const diskFiles = new Set();
   for (const rel of walkJsonFiles(dir)) {
+    diskFiles.add(rel);
     if (rel === 'manifest.json') continue;
     if (!listed[rel]) err(rel, 'orphan file not listed in manifest');
-    const raw = fs.readFileSync(path.join(dir, rel), 'utf8');
+    const buf = readCachedBuf(rel);
+    const raw = buf ? buf.toString('utf8') : '';
     for (const re of FORBIDDEN) {
       if (re.test(raw)) err(rel, `contains forbidden string matching ${re}`);
     }
@@ -71,57 +87,63 @@ function validateV2Dir(dir) {
     if (g.status === 'unavailable') continue;
 
     let roster;
-    let rosterRaw;
+    const rosterRel = `guilds/${slug}.json`;
+    const rosterBuf = readCachedBuf(rosterRel);
     try {
-      rosterRaw = fs.readFileSync(path.join(dir, `guilds/${slug}.json`), 'utf8');
-      roster = JSON.parse(rosterRaw);
-    } catch (_) { err(`guilds/${slug}.json`, 'missing or unparsable'); continue; }
-    const rosterBytes = Buffer.byteLength(rosterRaw, 'utf8');
+      if (!rosterBuf) throw new Error('missing');
+      roster = JSON.parse(rosterBuf.toString('utf8'));
+    } catch (_) { err(rosterRel, 'missing or unparsable'); continue; }
+    const rosterBytes = rosterBuf.length;
     if (rosterBytes > 200000) {
-      err(`guilds/${slug}.json`, `roster summary is ${rosterBytes} bytes — exceeds the 200KB initial-load budget`);
+      err(rosterRel, `roster summary is ${rosterBytes} bytes — exceeds the 200KB initial-load budget`);
     }
     if (!Array.isArray(roster.members) || roster.members.length < 1) {
-      err(`guilds/${slug}.json`, 'members must be a non-empty array');
+      err(rosterRel, 'members must be a non-empty array');
       continue;
     }
-    const COMPONENT_STATES = new Set(['fresh', 'carried_forward', 'unavailable', 'not_tracked']);
     roster.members.forEach((m, i) => {
-      if (typeof m.id !== 'number') err(`guilds/${slug}.json`, `members[${i}].id must be a number (stable identity)`);
-      if (!m.name) err(`guilds/${slug}.json`, `members[${i}].name missing`);
-      if (!m.realmSlug) err(`guilds/${slug}.json`, `members[${i}].realmSlug missing`);
-      if (!m.components) { err(`guilds/${slug}.json`, `members[${i}].components missing`); return; }
+      if (typeof m.id !== 'number') err(rosterRel, `members[${i}].id must be a number (stable identity)`);
+      if (!m.name) err(rosterRel, `members[${i}].name missing`);
+      if (!m.realmSlug) err(rosterRel, `members[${i}].realmSlug missing`);
+      if (!m.components) { err(rosterRel, `members[${i}].components missing`); return; }
       for (const [comp, state] of Object.entries(m.components)) {
         if (!COMPONENT_STATES.has(state) && !(comp === 'details' && state === 'degraded')) {
-          err(`guilds/${slug}.json`, `members[${i}].components.${comp} has undocumented state '${state}'`);
+          err(rosterRel, `members[${i}].components.${comp} has undocumented state '${state}'`);
         }
       }
     });
 
     for (const rel of Object.values(g.files || {})) {
-      if (!fs.existsSync(path.join(dir, rel))) err(rel, `guild ${slug} references missing file`);
+      if (!diskFiles.has(rel) && !fs.existsSync(path.join(dir, rel))) err(rel, `guild ${slug} references missing file`);
     }
 
     const charDir = path.join(dir, 'characters', slug);
     if (fs.existsSync(charDir)) {
       for (const f of fs.readdirSync(charDir)) {
+        const charRel = `characters/${slug}/${f}`;
         let c;
-        try { c = JSON.parse(fs.readFileSync(path.join(charDir, f), 'utf8')); }
-        catch (_) { err(`characters/${slug}/${f}`, 'unparsable'); continue; }
-        if (typeof c?.identity?.id !== 'number') err(`characters/${slug}/${f}`, 'identity.id missing');
+        try {
+          const buf = readCachedBuf(charRel);
+          c = JSON.parse(buf ? buf.toString('utf8') : fs.readFileSync(path.join(charDir, f), 'utf8'));
+        } catch (_) { err(charRel, 'unparsable'); continue; }
+        if (typeof c?.identity?.id !== 'number') err(charRel, 'identity.id missing');
         if (!c?.detail || (c.detail.equipment !== null && !Array.isArray(c.detail.equipment))) {
-          err(`characters/${slug}/${f}`, 'detail.equipment must be an array or null');
+          err(charRel, 'detail.equipment must be an array or null');
         }
         if (c?.identity && `${manifest.region}-${c.identity.realmSlug}-${c.identity.id}.json` !== f) {
-          err(`characters/${slug}/${f}`, 'filename does not match identity key');
+          err(charRel, 'filename does not match identity key');
         }
       }
     }
 
     try {
-      const idx = JSON.parse(fs.readFileSync(path.join(dir, `collections/${slug}/index.json`), 'utf8'));
+      const idxRel = `collections/${slug}/index.json`;
+      const idxBuf = readCachedBuf(idxRel);
+      const idx = JSON.parse(idxBuf ? idxBuf.toString('utf8') : fs.readFileSync(path.join(dir, idxRel), 'utf8'));
       for (const key of Object.keys(idx.characters || {})) {
-        if (!fs.existsSync(path.join(dir, 'collections', slug, `${key}.json`))) {
-          err(`collections/${slug}/index.json`, `entry ${key} has no backing file`);
+        const colRel = `collections/${slug}/${key}.json`;
+        if (!diskFiles.has(colRel) && !fs.existsSync(path.join(dir, colRel))) {
+          err(idxRel, `entry ${key} has no backing file`);
         }
       }
     } catch (_) { err(`collections/${slug}/index.json`, 'missing or unparsable'); }

@@ -6,9 +6,13 @@ import { levelOrder } from './roster.js';
 
 const failed = new Set();
 const loaded = new Set();
+const candidateCache = new WeakMap();
 let lastSignature = null;
 let observed = false;
 let pending = 0;
+let posterMeasureKey = null;
+let posterNaturalWidth = 0;
+let lastPosterAppliedKey = null;
 
 function tierFor(width) {
   return STAGE.tiers.find(t => width >= t.minWidth) || STAGE.tiers[STAGE.tiers.length - 1];
@@ -28,33 +32,64 @@ export function stageMode(state) {
   return state.tab === 'roster' ? 'full' : 'slim';
 }
 
-export function fitPoster(stage, title) {
+export function fitPoster(stage, title, dims = null) {
   if (!stage.classList.contains('is-full')) {
-    title.style.fontSize = '';
+    if (title.style.fontSize) title.style.fontSize = '';
+    lastPosterAppliedKey = null;
     return;
   }
-  const W = stage.clientWidth;
-  const H = stage.clientHeight;
-  const words = [...title.children];
-  if (!W || !words.length) return;
-  title.style.fontSize = '100px';
-  const widths = words.map(w => w.getBoundingClientRect().width);
-  const natural = widths.reduce((s, w) => s + w, 0) + 24 * (words.length - 1);
-  if (!natural) return;
+  const W = dims ? dims.W : stage.clientWidth;
+  const H = dims ? dims.H : stage.clientHeight;
+  const wordCount = title.children.length;
+  if (!W || !wordCount) return;
+
+  const fontState = document.fonts ? document.fonts.status : '';
+  const text = title.dataset.text || '';
+  const measureKey = `${text}\0${wordCount}\0${fontState}`;
+  const appliedKey = `${measureKey}\0${W}\0${H}`;
+  if (appliedKey === lastPosterAppliedKey && title.style.fontSize) return;
+
+  if (measureKey !== posterMeasureKey) {
+    title.style.fontSize = '100px';
+    let sum = 0;
+    for (let i = 0; i < wordCount; i += 1) sum += title.children[i].getBoundingClientRect().width;
+    posterNaturalWidth = sum + 24 * (wordCount - 1);
+    posterMeasureKey = measureKey;
+  }
+  if (!posterNaturalWidth) return;
   const narrow = W < 700;
   const target = narrow ? W * 0.94 : Math.min(W * 0.9, 1320);
   const maxByHeight = H * (narrow ? 0.4 : 0.6);
-  title.style.fontSize = `${Math.min(maxByHeight, 100 * target / natural).toFixed(1)}px`;
+  title.style.fontSize = `${Math.min(maxByHeight, 100 * target / posterNaturalWidth).toFixed(1)}px`;
+  lastPosterAppliedKey = appliedKey;
+}
+
+function sortedCandidates(roster, manifest) {
+  if (!roster) return [];
+  const members = roster.members || [];
+  const cached = candidateCache.get(roster);
+  if (cached && cached.manifest === manifest && cached.len === members.length) return cached.list;
+  const byLevel = levelOrder(manifest);
+  const list = [];
+  for (let i = 0; i < members.length; i += 1) {
+    const m = members[i];
+    if (m.components?.media === 'unavailable') continue;
+    const url = mainRawUrl(m);
+    if (url) list.push({ member: m, url });
+  }
+  list.sort((a, b) => byLevel(a.member, b.member));
+  candidateCache.set(roster, { manifest, len: members.length, list });
+  return list;
 }
 
 function pick(state, total) {
-  const members = state.roster?.members || [];
-  const byLevel = levelOrder(state.manifest);
-  return members
-    .map(m => ({ member: m, url: mainRawUrl(m) }))
-    .filter(c => c.url && !failed.has(c.url) && c.member.components?.media !== 'unavailable')
-    .sort((a, b) => byLevel(a.member, b.member))
-    .slice(0, total);
+  const all = sortedCandidates(state.roster, state.manifest);
+  if (!all.length) return [];
+  const out = [];
+  for (let i = 0; i < all.length && out.length < total; i += 1) {
+    if (!failed.has(all[i].url)) out.push(all[i]);
+  }
+  return out;
 }
 
 function figure(candidate, row, x, groundY, scale, z, state, onOpen, rerender) {
@@ -88,9 +123,9 @@ function figure(candidate, row, x, groundY, scale, z, state, onOpen, rerender) {
   });
   img.addEventListener('load', () => { loaded.add(url); btn.classList.add('is-loaded'); });
   img.addEventListener('error', () => { failed.add(url); rerender(); });
-  btn.append(img);
+  btn.appendChild(img);
   if (row > 0) {
-    btn.append(el('span', { class: 'plate', 'aria-hidden': 'true' },
+    btn.appendChild(el('span', { class: 'plate', 'aria-hidden': 'true' },
       el('b', { text: member.name }),
       el('i', { text: isAtCap(member, state.manifest) ? `item level ${ilvlText(member.ilvl)}` : `level ${member.level}` }),
     ));
@@ -131,10 +166,15 @@ export function renderStage(ui, state, onOpen) {
       height = stage.clientHeight;
       ui.rerenderStage?.();
     }).observe(stage);
-    document.fonts?.ready?.then(() => fitPoster(stage, title));
+    document.fonts?.ready?.then(() => {
+      posterMeasureKey = null;
+      lastPosterAppliedKey = null;
+      fitPoster(stage, title);
+    });
   }
 
-  const candidates = mode === 'full' ? pick(state, 99) : [];
+  const maxPicks = STAGE.tiers[0].rows[0] + STAGE.tiers[0].rows[1];
+  const candidates = mode === 'full' ? pick(state, maxPicks) : [];
   stage.classList.toggle('is-full', mode === 'full');
   stage.classList.toggle('is-slim', mode === 'slim');
   stage.classList.toggle('is-forever', mode === 'forever');
@@ -159,15 +199,14 @@ export function renderStage(ui, state, onOpen) {
 
   const signature = [state.guild, W, H, state.manifest?.config?.levelCap,
     ...[...front, ...back].map(c => `${c.url}:${c.member.level}:${c.member.ilvl}`)].join('|');
-  if (signature === lastSignature && lineup.childElementCount) { fitPoster(stage, title); return; }
+  if (signature === lastSignature && lineup.childElementCount) { fitPoster(stage, title, { W, H }); return; }
   lastSignature = signature;
 
   const spacing = Math.min(tier.spacing, (W - 24) / Math.max(front.length, back.length + 1));
   const frontGround = H + 14;
   const backGround = H - tier.lift;
-  clear(lineup);
-  clear(captions);
 
+  const lineupFrag = document.createDocumentFragment();
   const place = (row, list, ground, scale, zBase) => {
     const order = centreOut(list.length);
     const slots = new Array(list.length);
@@ -176,9 +215,9 @@ export function renderStage(ui, state, onOpen) {
       const x = W / 2 + (slot - (list.length - 1) / 2) * spacing + jitter(c.member.id, row ? 8 : 3);
       const y = ground + jitter(c.member.id >> 3, 3);
       const z = zBase + (list.length - Math.abs(slot - (list.length - 1) / 2) * 2);
-      lineup.append(figure(c, row, x, y, scale, Math.round(z), state, onOpen, rerender));
+      lineupFrag.appendChild(figure(c, row, x, y, scale, Math.round(z), state, onOpen, rerender));
       if (row === 0) {
-        lineup.append(el('span', {
+        lineupFrag.appendChild(el('span', {
           class: 'fig-shadow', 'aria-hidden': 'true',
           style: { left: `${x.toFixed(1)}px`, top: `${(frontGround - 9).toFixed(1)}px`, width: `${(300 * scale).toFixed(0)}px` },
         }));
@@ -188,15 +227,16 @@ export function renderStage(ui, state, onOpen) {
   };
 
   place(1, back, backGround, tier.scale[1], 10);
-  lineup.append(el('span', { class: 'fog', 'aria-hidden': 'true', style: { height: `${Math.round(tier.lift + 150 * tier.scale[1] * 2)}px` } }));
+  lineupFrag.appendChild(el('span', { class: 'fog', 'aria-hidden': 'true', style: { height: `${Math.round(tier.lift + 150 * tier.scale[1] * 2)}px` } }));
   const frontSlots = place(0, front, frontGround, tier.scale[0], 30);
+  lineup.replaceChildren(lineupFrag);
 
   const capRow = el('div', { class: 'cap-row' });
-  for (const c of frontSlots) capRow.append(caption(c, Math.floor(spacing), state, onOpen));
-  captions.append(capRow, el('p', {
+  for (const c of frontSlots) capRow.appendChild(caption(c, Math.floor(spacing), state, onOpen));
+  captions.replaceChildren(capRow, el('p', {
     class: 'stage-legend',
     text: 'In front: highest level, then item level at the cap.',
   }));
   captions.hidden = false;
-  fitPoster(stage, title);
+  fitPoster(stage, title, { W, H });
 }

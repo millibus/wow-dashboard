@@ -3,14 +3,21 @@ import { DIFFICULTIES } from '../config.js';
 import { classDot, plural } from './parts.js';
 import { identityKey } from '../api.js';
 
+const collator = new Intl.Collator();
+
 function tiersOf(catalog) {
   return Array.isArray(catalog?.tiers) ? catalog.tiers : [];
 }
 
 function killsByBoss(memberRaid, tierId) {
-  const tier = (memberRaid?.tiers || []).find(t => t.id === tierId);
+  const tiers = memberRaid?.tiers || [];
+  let tier = null;
+  for (let i = 0; i < tiers.length; i += 1) {
+    if (tiers[i].id === tierId) { tier = tiers[i]; break; }
+  }
   const map = new Map();
-  for (const boss of tier?.bosses || []) map.set(boss.id, boss.kills || {});
+  const bosses = tier?.bosses || [];
+  for (let i = 0; i < bosses.length; i += 1) map.set(bosses[i].id, bosses[i].kills || {});
   return map;
 }
 
@@ -23,7 +30,7 @@ export function renderRaidFilters(container, state, actions) {
     el('span', { class: 'filter-group-label', 'aria-hidden': 'true', text: 'Raid' }));
   const pills = el('div', { class: 'filter-pills' });
   for (const tier of tiers) {
-    pills.append(el('button', {
+    pills.appendChild(el('button', {
       class: 'pill', type: 'button',
       'aria-pressed': String(state.tierId === tier.id),
       dataset: { fk: `tier:${tier.id}` },
@@ -31,19 +38,21 @@ export function renderRaidFilters(container, state, actions) {
       onclick: () => actions.setTier(tier.id),
     }));
   }
-  tierRow.append(pills);
-  container.append(tierRow);
+  tierRow.appendChild(pills);
 
   const seg = el('div', { class: 'segmented', role: 'group', 'aria-label': 'Raid difficulty' });
   for (const d of DIFFICULTIES) {
-    seg.append(el('button', {
+    seg.appendChild(el('button', {
       type: 'button', 'aria-pressed': String(state.difficulty === d.key),
       dataset: { fk: `diff:${d.key}` },
       text: d.label, onclick: () => actions.setDifficulty(d.key),
     }));
   }
-  container.append(el('div', { class: 'filter-group' },
+  const frag = document.createDocumentFragment();
+  frag.appendChild(tierRow);
+  frag.appendChild(el('div', { class: 'filter-group' },
     el('span', { class: 'filter-group-label', 'aria-hidden': 'true', text: 'Difficulty' }), seg));
+  container.appendChild(frag);
 }
 
 export function renderRaids(container, state, onOpen) {
@@ -51,11 +60,11 @@ export function renderRaids(container, state, onOpen) {
   const tiers = tiersOf(state.catalog);
 
   if (state.raids === null && state.catalog === undefined) {
-    container.append(el('div', { class: 'empty-state' }, el('p', { class: 'empty-title', text: 'Loading raids…' })));
+    container.appendChild(el('div', { class: 'empty-state' }, el('p', { class: 'empty-title', text: 'Loading raids…' })));
     return;
   }
   if (!state.raids || !tiers.length) {
-    container.append(el('div', { class: 'empty-state' },
+    container.appendChild(el('div', { class: 'empty-state' },
       el('p', { class: 'empty-title', text: state.catalog === null
         ? 'The raid catalog is unavailable in this snapshot.'
         : 'No raid data in this snapshot yet.' }),
@@ -65,32 +74,52 @@ export function renderRaids(container, state, onOpen) {
 
   const tier = tiers.find(t => t.id === state.tierId) || tiers[0];
   const bosses = tier.bosses || [];
-  const rosterById = new Map((state.roster?.members || []).map(m => [m.id, m]));
-  const raiders = (state.raids.members || [])
-    .map(r => ({ raid: r, member: rosterById.get(r.id), kills: killsByBoss(r, tier.id) }))
-    .filter(row => row.member);
+  const rosterMembers = state.roster?.members || [];
+  const rosterById = new Map();
+  for (let i = 0; i < rosterMembers.length; i += 1) rosterById.set(rosterMembers[i].id, rosterMembers[i]);
 
-  const clearedAt = d => bosses.filter(boss =>
-    raiders.some(r => (r.kills.get(boss.id)?.[d.key] || 0) > 0)).length;
-  const cleared = Object.fromEntries(DIFFICULTIES.map(d => [d.key, clearedAt(d)]));
-  const anyKill = DIFFICULTIES.some(d => cleared[d.key] > 0);
+  const raidMembers = state.raids.members || [];
+  const raiders = [];
+  for (let i = 0; i < raidMembers.length; i += 1) {
+    const r = raidMembers[i];
+    const member = rosterById.get(r.id);
+    if (member) raiders.push({ raid: r, member, kills: killsByBoss(r, tier.id) });
+  }
 
-  container.append(renderTierHeader(tier, bosses, raiders, cleared, state.catalog?.expansionName));
+  const cleared = {};
+  let anyKill = false;
+  for (const d of DIFFICULTIES) {
+    let count = 0;
+    for (let b = 0; b < bosses.length; b += 1) {
+      const bossId = bosses[b].id;
+      for (let i = 0; i < raiders.length; i += 1) {
+        if ((raiders[i].kills.get(bossId)?.[d.key] || 0) > 0) { count += 1; break; }
+      }
+    }
+    cleared[d.key] = count;
+    if (count > 0) anyKill = true;
+  }
+
+  const frag = document.createDocumentFragment();
+  frag.appendChild(renderTierHeader(tier, bosses, raiders, cleared, state.catalog?.expansionName));
 
   if (!bosses.length) {
-    container.append(el('div', { class: 'empty-state' },
+    frag.appendChild(el('div', { class: 'empty-state' },
       el('p', { class: 'empty-title', text: `No encounters are listed for ${tier.name}.` }),
       el('p', { class: 'empty-hint', text: 'The discovered catalog has this raid but not its bosses yet.' })));
+    container.appendChild(frag);
     return;
   }
   if (!raiders.length) {
-    container.append(el('div', { class: 'empty-state' },
+    frag.appendChild(el('div', { class: 'empty-state' },
       el('p', { class: 'empty-title', text: 'No characters have raid records in this snapshot.' })));
+    container.appendChild(frag);
     return;
   }
 
   if (!anyKill) {
-    container.append(renderUnopened(tier, bosses, raiders));
+    frag.appendChild(renderUnopened(tier, bosses, raiders));
+    container.appendChild(frag);
     return;
   }
 
@@ -99,45 +128,62 @@ export function renderRaids(container, state, onOpen) {
   const table = el('table', { class: 'matrix' });
   const headRow = el('tr', {}, el('th', { scope: 'col', class: 'matrix-corner', text: 'Raider' }));
   for (const boss of bosses) {
-    headRow.append(el('th', { scope: 'col', class: 'matrix-boss', title: boss.name },
+    headRow.appendChild(el('th', { scope: 'col', class: 'matrix-boss', title: boss.name },
       el('span', { text: boss.short || boss.name })));
   }
-  table.append(el('thead', {}, headRow));
+  table.appendChild(el('thead', {}, headRow));
 
-  const tbody = el('tbody');
-  for (const { raid, member, kills } of raiders) {
-    const row = el('tr', {});
-    const nameCell = el('th', { scope: 'row', class: 'matrix-name' });
-    nameCell.append(
-      member.className ? classDot(member.className) : null,
-      el('button', {
-        class: 'linklike', type: 'button', dataset: { fk: `raid:${identityKey(member)}` },
-        text: member.name, onclick: () => onOpen(member),
-      }),
-    );
+  const tbody = document.createElement('tbody');
+  const bodyFrag = document.createDocumentFragment();
+  for (let i = 0; i < raiders.length; i += 1) {
+    const { raid, member, kills } = raiders[i];
+    const row = document.createElement('tr');
+    const nameCell = document.createElement('th');
+    nameCell.setAttribute('scope', 'row');
+    nameCell.className = 'matrix-name';
+    if (member.className) nameCell.appendChild(classDot(member.className));
+    const btn = document.createElement('button');
+    btn.className = 'linklike';
+    btn.type = 'button';
+    btn.setAttribute('data-fk', `raid:${identityKey(member)}`);
+    btn.setAttribute('data-idx', String(i));
+    btn.textContent = member.name;
+    nameCell.appendChild(btn);
     if (raid.status === 'carried_forward') {
-      nameCell.append(el('span', { class: 'note', text: 'older data' }));
+      nameCell.appendChild(el('span', { class: 'note', text: 'older data' }));
     }
-    row.append(nameCell);
-    for (const boss of bosses) {
+    row.appendChild(nameCell);
+    for (let b = 0; b < bosses.length; b += 1) {
+      const boss = bosses[b];
       const count = kills.get(boss.id)?.[diff];
       const killed = typeof count === 'number' && count > 0;
-      row.append(el('td', {
-        class: killed ? 'matrix-cell is-killed' : 'matrix-cell',
-        title: `${member.name} — ${boss.name} (${diff}): ${killed ? `${count} kill${count > 1 ? 's' : ''}` : 'no kills recorded'}`,
-      }, el('span', { text: killed ? String(count) : '—' })));
+      const td = document.createElement('td');
+      td.className = killed ? 'matrix-cell is-killed' : 'matrix-cell';
+      td.title = `${member.name} — ${boss.name} (${diff}): ${killed ? `${count} kill${count > 1 ? 's' : ''}` : 'no kills recorded'}`;
+      const span = document.createElement('span');
+      span.textContent = killed ? String(count) : '—';
+      td.appendChild(span);
+      row.appendChild(td);
     }
-    tbody.append(row);
+    bodyFrag.appendChild(row);
   }
-  table.append(tbody);
-  wrap.append(table);
-  container.append(wrap);
-  container.append(el('p', { class: 'note', text: 'Kills are counted per character. A dash means no kill on record, which is not the same as zero attempts. Select a name to open their sheet.' }));
+  tbody.addEventListener('click', e => {
+    const btn = e.target instanceof Element ? e.target.closest('button.linklike') : null;
+    if (!btn) return;
+    const entry = raiders[Number(btn.dataset.idx)];
+    if (entry) onOpen(entry.member);
+  });
+  tbody.appendChild(bodyFrag);
+  table.appendChild(tbody);
+  wrap.appendChild(table);
+  frag.appendChild(wrap);
+  frag.appendChild(el('p', { class: 'note', text: 'Kills are counted per character. A dash means no kill on record, which is not the same as zero attempts. Select a name to open their sheet.' }));
+  container.appendChild(frag);
 }
 
 function renderTierHeader(tier, bosses, raiders, cleared, expansionName) {
   const head = el('div', { class: 'tier-head' });
-  head.append(el('div', { class: 'tier-title' },
+  head.appendChild(el('div', { class: 'tier-title' },
     el('p', { class: 'eyebrow', text: [expansionName, tier.season].filter(Boolean).join(' · ') || 'Raid' }),
     el('h3', { text: tier.name }),
     el('p', { class: 'tier-sub', text: [
@@ -150,7 +196,7 @@ function renderTierHeader(tier, bosses, raiders, cleared, expansionName) {
   for (const d of DIFFICULTIES) {
     const n = cleared[d.key];
     const pct = bosses.length ? Math.round((n / bosses.length) * 100) : 0;
-    meters.append(el('div', { class: n ? 'tier-meter is-started' : 'tier-meter' },
+    meters.appendChild(el('div', { class: n ? 'tier-meter is-started' : 'tier-meter' },
       el('span', { class: 'tier-meter-value' },
         el('b', { text: String(n) }),
         el('span', { text: `/${bosses.length}` }),
@@ -162,13 +208,13 @@ function renderTierHeader(tier, bosses, raiders, cleared, expansionName) {
       }, el('span', { class: 'meter-fill', style: { width: `${pct}%` } })),
     ));
   }
-  head.append(meters);
+  head.appendChild(meters);
   return head;
 }
 
 function renderUnopened(tier, bosses, raiders) {
   const box = el('div', { class: 'unopened' });
-  box.append(
+  box.appendChild(
     el('div', { class: 'unopened-lede' },
       el('div', { class: 'portal', 'aria-hidden': 'true' }, el('span', {})),
       el('div', {},
@@ -180,15 +226,15 @@ function renderUnopened(tier, bosses, raiders) {
   );
   const list = el('ol', { class: 'boss-list' });
   bosses.forEach((boss, i) => {
-    list.append(el('li', { class: 'boss' },
+    list.appendChild(el('li', { class: 'boss' },
       el('span', { class: 'boss-n', 'aria-hidden': 'true', text: String(i + 1).padStart(2, '0') }),
       el('span', { class: 'boss-name', text: boss.name }),
       el('span', { class: 'boss-pips', role: 'img', 'aria-label': 'No kills on Normal, Heroic or Mythic' },
         ...DIFFICULTIES.map(d => el('span', { class: 'pip', text: d.short }))),
     ));
   });
-  box.append(list);
-  box.append(el('p', { class: 'note', text:
-    `Tracked for raids: ${raiders.map(r => r.member.name).sort((a, b) => a.localeCompare(b)).join(', ')}.` }));
+  box.appendChild(list);
+  box.appendChild(el('p', { class: 'note', text:
+    `Tracked for raids: ${raiders.map(r => r.member.name).sort(collator.compare).join(', ')}.` }));
   return box;
 }
