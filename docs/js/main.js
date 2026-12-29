@@ -85,7 +85,28 @@ function loadViewModule(name) {
 
 function requestViewModule(name, onReady) {
   if (viewModules[name]) return viewModules[name];
-  loadViewModule(name).then(onReady).catch(() => {});
+  const requested = getState();
+  loadViewModule(name).then(onReady, () => {
+    const cur = getState();
+    if (name === 'detail' || name === 'compare') {
+      if (cur.game !== 'retail' || cur.tab !== requested.tab) return;
+      if (name === 'detail') {
+        if (!cur.detailKey || cur.detailKey !== requested.detailKey) return;
+        setState({ detailKey: null });
+      } else {
+        if (cur.compareKeys.length !== 2 || cur.compareKeys.join(',') !== requested.compareKeys.join(',')) return;
+        setState({ compareKeys: [] });
+      }
+      showNotice('Could not load this dialog. Please try again.');
+      return;
+    }
+    if (name !== (cur.game === 'forever' ? 'forever' : cur.tab)) return;
+    clear(ui.view);
+    ui.view.appendChild(emptyBox(
+      el('p', { class: 'empty-title', text: 'This view could not be loaded.' }),
+      el('button', { class: 'btn', type: 'button', text: 'Try again', onclick: () => location.reload() }),
+    ));
+  });
   return null;
 }
 
@@ -475,6 +496,10 @@ function renderView(state, changed = null) {
       const cur = getState();
       if (cur.game === 'forever') renderViewWithFocus(cur, ['game']);
     });
+    if (!mod) {
+      clear(ui.view);
+      ui.view.appendChild(emptyBox(el('p', { class: 'empty-title', text: 'Loading Forever…' })));
+    }
     if (mod) {
       const names = guildList(state.manifest).map(titleFromSlug);
       mod.renderForever(ui.view, { guildNames: names, onRetail: () => switchGame('retail') });
@@ -613,6 +638,7 @@ function syncDialog(state) {
     if (cur.game !== 'retail' || cur.detailKey !== state.detailKey) return;
     const curMember = getMemberByKey(cur.roster, cur.detailKey);
     if (!curMember) return;
+    if (ui.dialog.open && ui.dialog.dataset.key === cur.detailKey && ui.dialog.dataset.snap === snap) return;
     mod.openDetail(ui.dialog, curMember, cur, { onOpen: openSheet });
   };
   const mod = requestViewModule('detail', openWith);
@@ -643,6 +669,7 @@ function syncCompareDialog(state) {
     if (curKeys.length < 2 || curKeys.join(',') !== keysJoined) return;
     const curMembers = curKeys.map(k => getMemberByKey(cur.roster, k));
     if (curMembers.some(m => !m)) return;
+    if (ui.compareDialog.open && ui.compareDialog.dataset.keys === keysJoined && ui.compareDialog.dataset.snap === snap) return;
     mod.openCompare(ui.compareDialog, curMembers, cur);
   };
   const mod = requestViewModule('compare', openWith);

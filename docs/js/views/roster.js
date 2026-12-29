@@ -31,7 +31,6 @@ function getRosterIndex(roster, manifest) {
   const asOf = rosterAsOf(roster, manifest);
   const cutoffMs = archiveCutoffMs(manifest);
   const cap = levelCap(manifest);
-  const now = Date.now();
   let activeCount = 0;
   let cappedCount = 0;
   let topLevel = 0;
@@ -69,7 +68,7 @@ function getRosterIndex(roster, manifest) {
     .sort((a, b) => collator.compare(a[1], b[1]));
 
   const index = {
-    manifest, len: members.length, asOf, cutoffMs, cap, now,
+    manifest, len: members.length, asOf, cutoffMs, cap,
     activeCount, cappedCount, topLevel, classes, races, owners,
     memberByKey, entryByMember, entries,
   };
@@ -395,7 +394,7 @@ function createCard(member, index, manifest) {
     spec.removeChild(spec.firstChild);
     spec.firstChild.textContent = 'No armory profile';
   }
-  id.lastChild.textContent = metaLine(member, index ? index.now : Date.now());
+  id.lastChild.textContent = metaLine(member, Date.now());
 
   const figs = id.nextSibling;
   figs.firstChild.lastChild.textContent = member.level ? String(member.level) : '—';

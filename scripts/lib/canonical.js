@@ -13,46 +13,18 @@ function unwrap(v) {
   return v;
 }
 
-function stringifyValue(raw) {
-  const v = unwrap(raw);
-  if (v === null) return 'null';
-  const t = typeof v;
-  if (t === 'string') return JSON.stringify(v);
-  if (t === 'number') return Number.isFinite(v) ? String(v) : 'null';
-  if (t === 'boolean') return v ? 'true' : 'false';
-  if (t !== 'object') return undefined;
-
-  if (Array.isArray(v)) {
-    const len = v.length;
-    if (len === 0) return '[]';
-    let out = '[';
-    for (let i = 0; i < len; i += 1) {
-      if (i > 0) out += ',';
-      const encoded = stringifyValue(v[i]);
-      out += encoded === undefined ? 'null' : encoded;
-    }
-    return out + ']';
+function sortValue(v) {
+  if (Array.isArray(v)) return v.map(sortValue);
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const k of Object.keys(v).sort()) out[k] = sortValue(v[k]);
+    return out;
   }
-
-  const keys = Object.keys(v);
-  const len = keys.length;
-  if (len === 0) return '{}';
-  if (len > 1) keys.sort();
-  let out = '{';
-  let first = true;
-  for (let i = 0; i < len; i += 1) {
-    const k = keys[i];
-    const encoded = stringifyValue(v[k]);
-    if (encoded === undefined) continue;
-    if (!first) out += ',';
-    first = false;
-    out += JSON.stringify(k) + ':' + encoded;
-  }
-  return out + '}';
+  return v;
 }
 
 function canonicalStringify(value) {
-  return stringifyValue(value);
+  return JSON.stringify(sortValue(value));
 }
 
 function normalizeAtomic(raw, inArray) {
