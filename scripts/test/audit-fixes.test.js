@@ -4,43 +4,27 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFile } = require('node:child_process');
 
-const { startFixtureApi, startFakeOauth } = require('./helpers/fixture-server');
+const { startFixtureApi, startFakeOauth, runSnapshot, buildBaselineSnapshot } = require('./helpers/fixture-server');
 
-const SCRIPT = path.join(__dirname, '..', 'build-snapshot.js');
 const CONFIG_PATH = path.join(__dirname, '..', '..', 'config', 'dashboard-config.json');
-
-function runSnapshot(outDir, api, oauth, extraEnv = {}) {
-  return new Promise((resolve) => {
-    execFile(process.execPath, [SCRIPT], {
-      env: {
-        ...process.env,
-        BLIZZARD_CLIENT_ID: 'fixture-id',
-        BLIZZARD_CLIENT_SECRET: 'fixture-secret',
-        BLIZZARD_OAUTH_URL: oauth.url,
-        BLIZZARD_API_BASE: api.base,
-        SNAPSHOT_OUT_DIR: outDir,
-        GITHUB_OUTPUT: '',
-        ...extraEnv,
-      },
-      timeout: 60000,
-    }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }));
-  });
-}
-
 const readV2 = (outDir, rel) => JSON.parse(fs.readFileSync(path.join(outDir, 'v2', rel), 'utf8'));
 
-test('connected-realm members are fetched on their own realm and keyed by it', async () => {
-  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-realm-'));
-  const oauth = await startFakeOauth();
-  const api = await startFixtureApi();
-  try {
-    const r = await runSnapshot(outDir, api, oauth);
-    assert.equal(r.code, 0, r.stderr);
+test.describe('audit fixes', { concurrency: true }, () => {
+  let baseline;
 
-    assert.ok(api.hits['/profile/wow/character/thrall/farshore'] >= 1, 'fetched on thrall');
-    assert.equal(api.hits['/profile/wow/character/onyxia/farshore'], undefined, 'never looked up on onyxia');
+  test.before(async () => {
+    baseline = await buildBaselineSnapshot('audit-base-');
+  });
+
+  test.after(() => {
+    if (baseline?.outDir) fs.rmSync(baseline.outDir, { recursive: true, force: true });
+  });
+
+  test('connected-realm members are fetched on their own realm and keyed by it', () => {
+    const { outDir, hits, result: r } = baseline;
+    assert.ok(hits['/profile/wow/character/thrall/farshore'] >= 1, 'fetched on thrall');
+    assert.equal(hits['/profile/wow/character/onyxia/farshore'], undefined, 'never looked up on onyxia');
 
     const roster = readV2(outDir, 'guilds/deaths-edge.json');
     const far = roster.members.find(m => m.name === 'Farshore');
@@ -51,20 +35,10 @@ test('connected-realm members are fetched on their own realm and keyed by it', a
     assert.ok(r.stdout.includes('1 member(s) on connected realms'));
 
     assert.equal(roster.realm, 'Onyxia');
-  } finally {
-    oauth.server.close(); api.server.close();
-    fs.rmSync(outDir, { recursive: true, force: true });
-  }
-});
+  });
 
-test('life stats: zero is 0, absent is null, and ids are offered for backfill', async () => {
-  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-stats-'));
-  const oauth = await startFakeOauth();
-  const api = await startFixtureApi();
-  try {
-    const r = await runSnapshot(outDir, api, oauth);
-    assert.equal(r.code, 0, r.stderr);
-
+  test('life stats: zero is 0, absent is null, and ids are offered for backfill', () => {
+    const { outDir, result: r } = baseline;
     const roster = readV2(outDir, 'guilds/deaths-edge.json');
     const far = roster.members.find(m => m.name === 'Farshore');
     assert.equal(far.lifeStats.totalDeaths, 0, 'a statistic present with quantity 0 is a real zero');
@@ -83,34 +57,31 @@ test('life stats: zero is 0, absent is null, and ids are offered for backfill', 
     assert.equal(hints.totalDeaths, 60);
     assert.equal(hints.questsCompleted, 98);
     assert.ok(!r.stdout.includes('LIFE_STAT_UNMATCHED: no character had a statistic matching totalDeaths'));
-  } finally {
-    oauth.server.close(); api.server.close();
-    fs.rmSync(outDir, { recursive: true, force: true });
-  }
-});
+  });
 
-test('a life-stat definition that matches no character raises LIFE_STAT_UNMATCHED', async () => {
-  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-unmatched-'));
-  const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
-  cfg.lifeStatDefs = [
-    { key: 'totalDeaths', id: null, name: 'Total deaths' },
-    { key: 'questsCompleted', id: null, name: 'Quests finished (renamed)' },
-  ];
-  const cfgPath = path.join(outDir, 'config.json');
-  fs.writeFileSync(cfgPath, JSON.stringify(cfg));
-  const oauth = await startFakeOauth();
-  const api = await startFixtureApi();
-  try {
-    const r = await runSnapshot(outDir, api, oauth, { SNAPSHOT_CONFIG_PATH: cfgPath });
-    assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, /LIFE_STAT_UNMATCHED: no character had a statistic matching questsCompleted/);
-    assert.doesNotMatch(r.stdout, /LIFE_STAT_UNMATCHED: [^\n]*totalDeaths/);
-    const roster = readV2(outDir, 'guilds/deaths-edge.json');
-    for (const m of roster.members) {
-      if (m.lifeStats) assert.equal(m.lifeStats.questsCompleted, null, `${m.name}: renamed stat is unknown, never 0`);
+  test('a life-stat definition that matches no character raises LIFE_STAT_UNMATCHED', async () => {
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-unmatched-'));
+    const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+    cfg.lifeStatDefs = [
+      { key: 'totalDeaths', id: null, name: 'Total deaths' },
+      { key: 'questsCompleted', id: null, name: 'Quests finished (renamed)' },
+    ];
+    const cfgPath = path.join(outDir, 'config.json');
+    fs.writeFileSync(cfgPath, JSON.stringify(cfg));
+    const oauth = await startFakeOauth();
+    const api = await startFixtureApi();
+    try {
+      const r = await runSnapshot(outDir, api, oauth, { SNAPSHOT_CONFIG_PATH: cfgPath });
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.stdout, /LIFE_STAT_UNMATCHED: no character had a statistic matching questsCompleted/);
+      assert.doesNotMatch(r.stdout, /LIFE_STAT_UNMATCHED: [^\n]*totalDeaths/);
+      const roster = readV2(outDir, 'guilds/deaths-edge.json');
+      for (const m of roster.members) {
+        if (m.lifeStats) assert.equal(m.lifeStats.questsCompleted, null, `${m.name}: renamed stat is unknown, never 0`);
+      }
+    } finally {
+      oauth.server.close(); api.server.close();
+      fs.rmSync(outDir, { recursive: true, force: true });
     }
-  } finally {
-    oauth.server.close(); api.server.close();
-    fs.rmSync(outDir, { recursive: true, force: true });
-  }
+  });
 });

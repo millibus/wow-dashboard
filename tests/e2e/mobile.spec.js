@@ -1,13 +1,22 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { stubRenders, overflowsSideways } = require('./helpers');
+const AxeBuilder = require('@axe-core/playwright').default;
+const { stubExternal, overflowsSideways } = require('./helpers');
 
 const BASE = '/?guild=deaths-edge&scope=all';
 
-test.beforeEach(async ({ page }) => { await stubRenders(page); });
+test.beforeEach(async ({ page }) => { await stubExternal(page); });
 
-test('the bottom nav replaces the tab strip and switches views', async ({ page }) => {
+async function expectAccessible(page, label) {
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  const summary = results.violations
+    .map(v => `${v.id}: ${v.help}\n    ${v.nodes.map(n => n.target.join(' ')).join('\n    ')}`).join('\n');
+  expect(results.violations, `${label}\n${summary}`).toEqual([]);
+}
+
+test('the bottom nav replaces the tab strip, switches views, and never scrolls sideways on wide tables', async ({ page }) => {
   await page.goto(BASE);
   await expect(page.locator('#tabs')).toBeHidden();
   const nav = page.locator('#bottom-nav button');
@@ -16,26 +25,20 @@ test('the bottom nav replaces the tab strip and switches views', async ({ page }
 
   await nav.filter({ hasText: 'Raids' }).click();
   await expect(page.locator('.tier-head')).toBeVisible();
+  await expect(page.locator('.matrix')).toBeVisible();
   await expect(nav.filter({ hasText: 'Raids' })).toHaveAttribute('aria-current', 'true');
-});
-
-test('bottom-nav targets meet the 44px touch minimum', async ({ page }) => {
-  await page.goto(BASE);
-  for (const btn of await page.locator('#bottom-nav button').all()) {
-    const box = await btn.boundingBox();
-    expect(box.height).toBeGreaterThanOrEqual(44);
-  }
-});
-
-test('the page never scrolls sideways, even with a wide table', async ({ page }) => {
-  await page.goto(`${BASE}&tab=raids`);
-  await page.waitForSelector('.matrix');
   expect(await overflowsSideways(page)).toBe(false);
 });
 
-test('the game switch and guild switch both fit the phone header', async ({ page }) => {
+test('phone header, touch targets, refresh, and sort fit without sideways overflow', async ({ page }) => {
   await page.goto(BASE);
   const viewport = page.viewportSize();
+  const nav = page.locator('#bottom-nav button');
+  await expect(nav).toHaveCount(4);
+  for (const btn of await nav.all()) {
+    const box = await btn.boundingBox();
+    expect(box.height).toBeGreaterThanOrEqual(44);
+  }
   for (const name of ['Retail', 'Forever', 'Deaths Edge', 'Riot Act']) {
     const button = page.getByRole('button', { name, exact: true });
     await expect(button).toBeVisible();
@@ -44,6 +47,13 @@ test('the game switch and guild switch both fit the phone header', async ({ page
     expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
     expect(box.height).toBeGreaterThanOrEqual(36);
   }
+  const refresh = page.getByRole('button', { name: 'Refresh' });
+  await expect(refresh).toBeVisible();
+  await expect(refresh).toBeEnabled();
+  const refreshBox = await refresh.boundingBox();
+  expect(refreshBox.width).toBeGreaterThanOrEqual(44);
+  expect(refreshBox.height).toBeGreaterThanOrEqual(44);
+  await expect(page.getByRole('combobox', { name: 'Sort' })).toBeVisible();
   expect(await overflowsSideways(page)).toBe(false);
 });
 
@@ -59,34 +69,16 @@ test('the character sheet fills the phone screen and scrolls inside itself', asy
   expect(close.height).toBeGreaterThanOrEqual(44);
 });
 
-test('the refresh button stays reachable on phones, as a full-size icon target', async ({ page }) => {
+test('roster, leaderboard, and Forever views have no WCAG A/AA violations on a phone', async ({ page }) => {
   await page.goto(BASE);
-  const button = page.getByRole('button', { name: 'Refresh' });
-  await expect(button).toBeVisible();
-  await expect(button).toBeEnabled();
-  const box = await button.boundingBox();
-  expect(box.width).toBeGreaterThanOrEqual(44);
-  expect(box.height).toBeGreaterThanOrEqual(44);
-});
+  await page.locator('.roster-grid').first().waitFor();
+  await expectAccessible(page, 'mobile roster');
 
-for (const [name, url, ready] of [
-  ['roster', BASE, '.roster-grid'],
-  ['leaderboard', `${BASE}&tab=leaderboard`, '.lb-table'],
-  ['Forever', '/?game=forever', 'h2'],
-]) {
-  test(`the ${name} view has no WCAG A/AA violations on a phone`, async ({ page }) => {
-    const AxeBuilder = require('@axe-core/playwright').default;
-    await page.goto(url);
-    await page.locator(ready).first().waitFor();
-    const results = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
-    const summary = results.violations
-      .map(v => `${v.id}: ${v.help}\n    ${v.nodes.map(n => n.target.join(' ')).join('\n    ')}`).join('\n');
-    expect(results.violations, summary).toEqual([]);
-  });
-}
+  await page.locator('#bottom-nav button', { hasText: 'Leaderboard' }).click();
+  await page.locator('.lb-table').first().waitFor();
+  await expectAccessible(page, 'mobile leaderboard');
 
-test('the sort control keeps its accessible name when its label is hidden', async ({ page }) => {
-  await page.goto(BASE);
-  await expect(page.getByRole('combobox', { name: 'Sort' })).toBeVisible();
+  await page.getByRole('button', { name: 'Forever', exact: true }).click();
+  await page.locator('.forever h2').first().waitFor();
+  await expectAccessible(page, 'mobile Forever');
 });

@@ -1,23 +1,28 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { stubRenders, blockFonts } = require('./helpers');
+const { stubRenders, stubExternal, settleLayout } = require('./helpers');
 
 const ALL = '/?guild=deaths-edge&scope=all';
 
-test.beforeEach(async ({ page }) => {
-  await blockFonts(page);
-  await stubRenders(page);
-});
+test.beforeEach(async ({ page }) => { await stubExternal(page); });
 
 test.describe('roster filters', () => {
-  test('race pills narrow the grid and round-trip through the URL', async ({ page }) => {
+  test('level and race pills narrow the grid and round-trip through the URL', async ({ page }) => {
     await page.goto(ALL);
     await expect(page.locator('.char-card')).toHaveCount(4);
     const drawer = page.getByRole('button', { name: 'Class, race, level' });
     await expect(drawer).toHaveAttribute('aria-expanded', 'false');
     await drawer.click();
     await expect(drawer).toHaveAttribute('aria-expanded', 'true');
+
+    await page.getByRole('button', { name: '90 (cap)' }).click();
+    await expect(page.locator('.char-card')).toHaveCount(1);
+    await expect(page.locator('.char-name')).toHaveText('Decillin');
+    await expect(page).toHaveURL(/minlvl=90/);
+    await page.getByRole('button', { name: 'Any', exact: true }).click();
+    await expect(page.locator('.char-card')).toHaveCount(4);
+
     await page.getByRole('button', { name: 'Undead', exact: true }).click();
     await expect(page.locator('.char-card')).toHaveCount(1);
     await expect(page.locator('.char-name')).toHaveText('Decillin');
@@ -25,17 +30,6 @@ test.describe('roster filters', () => {
     await page.reload();
     await expect(page.locator('.char-card')).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'Undead', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  test('level pills come from config and filter by minimum level', async ({ page }) => {
-    await page.goto(ALL);
-    await page.getByRole('button', { name: 'Class, race, level' }).click();
-    await page.getByRole('button', { name: '90 (cap)' }).click();
-    await expect(page.locator('.char-card')).toHaveCount(1);
-    await expect(page.locator('.char-name')).toHaveText('Decillin');
-    await expect(page).toHaveURL(/minlvl=90/);
-    await page.getByRole('button', { name: 'Any', exact: true }).click();
-    await expect(page.locator('.char-card')).toHaveCount(4);
   });
 });
 
@@ -74,15 +68,12 @@ test.describe('compare mode', () => {
     await expect(page.locator('#compare-dialog .compare-name')).toHaveCount(2);
   });
 
-  test('a duplicated key in the URL never opens a self-comparison', async ({ page }) => {
+  test('a duplicated key never self-compares and exit compare restores normal card clicks', async ({ page }) => {
     await page.goto(`${ALL}&compare=us-onyxia-207690001,us-onyxia-207690001`);
     await expect(page.locator('.char-card').first()).toBeVisible();
     await expect(page.locator('#compare-dialog')).not.toHaveAttribute('open', '');
     await expect(page.locator('#compare-bar')).toContainText('Decillin selected');
-  });
 
-  test('exit compare clears the selection and restores normal card clicks', async ({ page }) => {
-    await page.goto(`${ALL}&compare=us-onyxia-207690001`);
     await page.getByRole('button', { name: 'Exit compare' }).click();
     await expect(page.locator('#compare-bar')).toBeHidden();
     await expect(page).not.toHaveURL(/compare=/);
@@ -92,16 +83,27 @@ test.describe('compare mode', () => {
 });
 
 test.describe('character sheet', () => {
-  test('shows the full-body render, with the character named in its alt text', async ({ page }) => {
+  test('shows render, plain gear facts, armory link, and snapshot header metadata', async ({ page }) => {
     await page.goto(ALL);
+    await expect(page.locator('#guild-subtitle')).toHaveText('Horde · Onyxia-US · 4 members');
+    await expect(page.locator('#guild-title')).toHaveText("Death's Edge");
+
     await page.locator('.char-card', { hasText: 'Decillin' }).click();
     await page.waitForSelector('#detail-dialog[open] .gear-table');
-    const render = page.locator('#detail-dialog .sheet-art img');
+    const dialog = page.locator('#detail-dialog');
+    const render = dialog.locator('.sheet-art img');
     await expect(render).toHaveCount(1);
     await expect(render).toHaveAttribute('alt', /Decillin/);
     await expect(render).toHaveAttribute('src', /207690001-main-raw\.png$/);
     await expect(render).toHaveAttribute('width', '1600');
     await expect(render).toHaveAttribute('height', '1200');
+    await expect(dialog.locator('.section-aside').first()).toContainText(/empty socket|no empty sockets/);
+    await expect(dialog).not.toContainText(/ready|at risk|watch/i);
+
+    const link = page.getByRole('link', { name: /View on Armory/ });
+    await expect(link).toHaveAttribute('href', 'https://worldofwarcraft.blizzard.com/en-us/character/us/onyxia/decillin');
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', /noopener/);
   });
 
   test('a render that fails to load falls back to the initial, never a broken image', async ({ page }) => {
@@ -113,19 +115,10 @@ test.describe('character sheet', () => {
     await expect(page.locator('#detail-dialog .arch-frame.is-empty .arch-initial')).toHaveText('D');
     await expect(page.locator('#detail-dialog .sheet-art img')).toHaveCount(0);
   });
-
-  test('states gear facts plainly, without a verdict', async ({ page }) => {
-    await page.goto(ALL);
-    await page.locator('.char-card', { hasText: 'Decillin' }).click();
-    await page.waitForSelector('#detail-dialog[open] .gear-table');
-    const dialog = page.locator('#detail-dialog');
-    await expect(dialog.locator('.section-aside').first()).toContainText(/empty socket|no empty sockets/);
-    await expect(dialog).not.toContainText(/ready|at risk|watch/i);
-  });
 });
 
 test.describe('refresh', () => {
-  test('is disabled until the initial manifest has loaded', async ({ page }) => {
+  test('is disabled until the initial manifest has loaded, then reports up to date when unchanged', async ({ page }) => {
     let release;
     const gate = new Promise(r => { release = r; });
     let first = true;
@@ -139,11 +132,8 @@ test.describe('refresh', () => {
     release();
     await expect(button).toBeEnabled();
     await expect(page.locator('.roster-grid')).toBeVisible();
-  });
 
-  test('reports up to date when the snapshot id is unchanged', async ({ page }) => {
-    await page.goto(ALL);
-    await page.getByRole('button', { name: 'Refresh' }).click();
+    await button.click();
     await expect(page.locator('#update-notice')).toContainText('Up to date');
   });
 
@@ -182,10 +172,13 @@ test.describe('refresh', () => {
   test('a raids request from the previous snapshot never answers for the new one', async ({ page }) => {
     let release;
     const gate = new Promise(r => { release = r; });
+    let markOldStarted;
+    const oldStarted = new Promise(r => { markOldStarted = r; });
     let first = true;
     await page.route('**/data/v2/raids/deaths-edge.json*', async route => {
       if (!first) return route.fallback();
       first = false;
+      markOldStarted();
       const res = await route.fetch();
       const data = JSON.parse(await res.text());
       data.members = [];
@@ -193,13 +186,17 @@ test.describe('refresh', () => {
       await route.fulfill({ response: res, body: JSON.stringify(data) });
     });
     await page.goto(`${ALL}&tab=raids`);
+    await oldStarted;
+    await expect(page.getByRole('button', { name: 'Refresh' })).toBeEnabled();
     await routeNewerSnapshot(page, 'Decillin', 'Decillin');
 
     await page.getByRole('button', { name: 'Refresh' }).click();
     await expect(page.locator('#update-notice')).toContainText('Updated to the latest snapshot');
-    release();
     await expect(page.locator('.matrix-name', { hasText: 'Decillin' })).toBeVisible();
-    await page.waitForTimeout(300);
+    const staleResponse = page.waitForResponse(r => r.url().includes('/data/v2/raids/deaths-edge.json'));
+    release();
+    await staleResponse;
+    await settleLayout(page);
     await expect(page.locator('.matrix-name', { hasText: 'Decillin' })).toBeVisible();
   });
 
@@ -245,24 +242,22 @@ test.describe('empty roster', () => {
   });
 });
 
-test('the character dialog links to the Blizzard armory', async ({ page }) => {
-  await page.goto(ALL);
-  await page.locator('.char-card', { hasText: 'Decillin' }).click();
-  const link = page.getByRole('link', { name: /View on Armory/ });
-  await expect(link).toHaveAttribute('href', 'https://worldofwarcraft.blizzard.com/en-us/character/us/onyxia/decillin');
-  await expect(link).toHaveAttribute('target', '_blank');
-  await expect(link).toHaveAttribute('rel', /noopener/);
-});
-
 test('switching back to a guild whose first load is still in flight never shows the other guild', async ({ page }) => {
   let release;
   const gate = new Promise(r => { release = r; });
+  let markHeld;
+  const firstHeld = new Promise(r => { markHeld = r; });
   let held = 0;
   await page.route('**/data/v2/guilds/deaths-edge.json*', async route => {
-    if (held === 0) { held += 1; await gate; }
+    if (held === 0) {
+      held += 1;
+      markHeld();
+      await gate;
+    }
     await route.continue();
   });
   await page.goto(ALL, { waitUntil: 'commit' });
+  await firstHeld;
   await expect(page.locator('#guild-switcher button').first()).toBeVisible();
   await page.getByRole('button', { name: 'Riot Act' }).click();
   await expect(page.locator('#guild-title')).toContainText('Riot');
@@ -274,10 +269,4 @@ test('switching back to a guild whose first load is still in flight never shows 
   release();
   await expect(page.locator('.char-card')).toHaveCount(4);
   await expect(page.locator('.char-name').first()).toHaveText('Decillin');
-});
-
-test('header realm and region come from the snapshot, not constants', async ({ page }) => {
-  await page.goto(ALL);
-  await expect(page.locator('#guild-subtitle')).toHaveText('Horde · Onyxia-US · 4 members');
-  await expect(page.locator('#guild-title')).toHaveText("Death's Edge");
 });

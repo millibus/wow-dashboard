@@ -1,10 +1,23 @@
 'use strict';
 const http = require('node:http');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { execFile } = require('node:child_process');
 
 const DEFAULT_FIXTURES = process.env.FIXTURES_PATH
   || path.join(__dirname, '..', '..', 'fixtures', 'blizzard-fixtures.json');
+const BUILD_SCRIPT = path.join(__dirname, '..', '..', 'build-snapshot.js');
+
+let defaultFixturesRaw = null;
+
+function readFixtures(fixturesPath) {
+  if (fixturesPath === DEFAULT_FIXTURES) {
+    if (defaultFixturesRaw === null) defaultFixturesRaw = fs.readFileSync(fixturesPath, 'utf8');
+    return JSON.parse(defaultFixturesRaw);
+  }
+  return JSON.parse(fs.readFileSync(fixturesPath, 'utf8'));
+}
 
 function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
@@ -12,7 +25,7 @@ function listen(server) {
 
 async function startFixtureApi(opts = {}) {
   const { fixturesPath = DEFAULT_FIXTURES, mutate, overrides = {} } = opts;
-  let fixtures = JSON.parse(fs.readFileSync(fixturesPath, 'utf8'));
+  let fixtures = readFixtures(fixturesPath);
   if (mutate) fixtures = mutate(fixtures) || fixtures;
   const hits = {};
   const server = http.createServer((req, res) => {
@@ -49,4 +62,40 @@ async function startFakeOauth() {
   return { server, url: `http://127.0.0.1:${server.address().port}/token` };
 }
 
-module.exports = { startFixtureApi, startFakeOauth, DEFAULT_FIXTURES };
+function runSnapshot(outDir, api, oauth, extraEnv = {}) {
+  return new Promise((resolve) => {
+    execFile(process.execPath, [BUILD_SCRIPT], {
+      env: {
+        ...process.env,
+        BLIZZARD_CLIENT_ID: 'fixture-id',
+        BLIZZARD_CLIENT_SECRET: 'fixture-secret',
+        BLIZZARD_OAUTH_URL: oauth.url,
+        BLIZZARD_API_BASE: api.base,
+        BLIZZARD_RETRY_BASE_MS: '2',
+        SNAPSHOT_OUT_DIR: outDir,
+        GITHUB_OUTPUT: '',
+        ...extraEnv,
+      },
+      timeout: 60000,
+    }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }));
+  });
+}
+
+async function buildBaselineSnapshot(prefix = 'wow-baseline-') {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const oauth = await startFakeOauth();
+  const api = await startFixtureApi();
+  try {
+    const result = await runSnapshot(outDir, api, oauth);
+    if (result.code !== 0) {
+      fs.rmSync(outDir, { recursive: true, force: true });
+      throw new Error(`baseline snapshot failed (${result.code}): ${result.stderr}`);
+    }
+    return { outDir, hits: api.hits, result };
+  } finally {
+    oauth.server.close();
+    api.server.close();
+  }
+}
+
+module.exports = { startFixtureApi, startFakeOauth, runSnapshot, buildBaselineSnapshot, DEFAULT_FIXTURES };
