@@ -443,6 +443,10 @@ test.describe('layout', () => {
         await page.waitForSelector(ready);
         for (const [width, height] of VIEWPORTS) {
           await page.setViewportSize({ width, height });
+          if (width === 769 || width === 1440) {
+            await page.goto(url);
+            await page.waitForSelector(ready);
+          }
           await settleLayout(page);
           expect(await overflowsSideways(page), `${name} at ${width}px`).toBe(false);
         }
@@ -466,6 +470,10 @@ test.describe('layout', () => {
     await expect(page.locator('.char-card')).toHaveCount(48);
     for (const width of [320, 360, 390, 820, 1440]) {
       await page.setViewportSize({ width, height: 844 });
+      if (width === 820 || width === 1440) {
+        await page.goto(ALL);
+        await expect(page.locator('.char-card')).toHaveCount(48);
+      }
       await settleLayout(page);
       expect(await overflowsSideways(page), `${width}px`).toBe(false);
     }

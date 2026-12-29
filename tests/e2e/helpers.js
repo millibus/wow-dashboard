@@ -12,6 +12,7 @@ async function stubRenders(page, { fail = null } = {}) {
 }
 
 async function blockFonts(page) {
+  if (process.env.TEST_WEB_FONTS) return;
   await page.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, route => route.abort());
 }
 

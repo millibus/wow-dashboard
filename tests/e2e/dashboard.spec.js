@@ -204,3 +204,8 @@ test.describe('degraded data', () => {
     await expect(page.getByRole('button', { name: 'Refresh' })).toBeEnabled();
   });
 });
+
+test('retail guild deep link renders a character', async ({ page }) => {
+  await page.goto('/?game=retail&guild=riot-act');
+  await expect(page.locator('.char-card').first()).toBeVisible();
+});
