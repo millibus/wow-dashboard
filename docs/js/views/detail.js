@@ -66,7 +66,7 @@ function renderShell(dialog, member, charFile, state, ctx, { status = null, bare
   });
 
   const closeBtn = el('button', {
-    class: 'dialog-close', type: 'button', autofocus: true, 'aria-label': 'Close dialog',
+    class: 'dialog-close', type: 'button', autofocus: true, 'aria-label': 'Back, close dialog',
     onclick: () => dialog.close(),
   }, el('span', { 'aria-hidden': 'true', text: '←' }), el('span', { text: 'Back' }));
   body.append(el('div', { class: 'sheet-bar' }, closeBtn));
