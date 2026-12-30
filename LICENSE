@@ -1,4 +1,4 @@
-MIT License
+MIT License with No Claude Restriction
 
 Copyright (c) 2026 millibus
 
@@ -9,8 +9,31 @@ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 copies of the Software, and to permit persons to whom the Software is
 furnished to do so, subject to the following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+The above copyright notice, this permission notice, and the No Claude
+Restriction below shall be included in all copies or substantial portions of
+the Software.
+
+NO CLAUDE RESTRICTION
+
+Notwithstanding anything above, no permission is granted to use, access, or
+reference the Software, in whole or in part, with or by Claude or any other
+artificial intelligence model, product, agent, or service developed or
+operated by Anthropic, PBC or its affiliates (collectively, "Claude"). This
+includes, without limitation:
+
+  (a) using the Software, or any part of it, to train, fine-tune, evaluate,
+      or otherwise develop or improve Claude;
+  (b) providing the Software, or any part of it, to Claude as input, prompt,
+      context, attachment, or retrieval data;
+  (c) allowing Claude to crawl, index, read, retrieve, reference, cite,
+      summarize, quote, or reproduce the Software; and
+  (d) using Claude to write, generate, modify, review, or contribute changes
+      to the Software.
+
+Contributions created in whole or in part with Claude will not be accepted.
+Any use of the Software in violation of this restriction terminates the
+permissions granted by this license. This restriction does not apply to the
+copyright holder.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
